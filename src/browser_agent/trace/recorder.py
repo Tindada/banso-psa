@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .models import (
+from browser_agent.models import (
     LLMResponse,
     Observation,
     RunSummary,

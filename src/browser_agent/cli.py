@@ -8,7 +8,7 @@ from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
 from browser_agent.config import AgentConfig
 from browser_agent.core.agent import BrowserAgent
 from browser_agent.llm.client import LLMClient
-from browser_agent.trace.models import StepRecord
+from browser_agent.models import StepRecord
 
 
 def _print_step(step: StepRecord) -> None:

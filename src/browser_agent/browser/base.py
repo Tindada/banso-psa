@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from browser_agent.trace.models import Observation, ToolCall, ToolResult
+from browser_agent.models import Observation, ToolCall, ToolResult
 
 
 class BrowserBackend(ABC):

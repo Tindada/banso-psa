@@ -14,7 +14,7 @@ from browser_agent.config import AgentConfig
 from browser_agent.context.builder import SimpleContextBuilder
 from browser_agent.core.agent import BrowserAgent
 from browser_agent.llm.client import LLMClient
-from browser_agent.trace.models import (
+from browser_agent.models import (
     LLMResponse,
     Observation,
     StepRecord,

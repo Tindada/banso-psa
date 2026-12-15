@@ -6,7 +6,7 @@ from typing import Any
 
 import litellm
 
-from browser_agent.trace.models import LLMResponse, ToolCall, UsageStats
+from browser_agent.models import LLMResponse, ToolCall, UsageStats
 
 
 class LLMClient:

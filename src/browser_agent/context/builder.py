@@ -4,7 +4,7 @@ import json
 from abc import ABC, abstractmethod
 from typing import Any
 
-from browser_agent.trace.models import Observation, StepRecord
+from browser_agent.models import Observation, StepRecord
 
 SYSTEM_PROMPT = """You are a precise, methodical browser automation agent.
 

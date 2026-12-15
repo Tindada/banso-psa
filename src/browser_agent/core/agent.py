@@ -10,7 +10,7 @@ from browser_agent.browser.base import BrowserBackend
 from browser_agent.browser.tools import DoneArgs, get_openai_tools
 from browser_agent.context.builder import ContextBuilder, SimpleContextBuilder
 from browser_agent.llm.client import LLMClient
-from browser_agent.trace.models import (
+from browser_agent.models import (
     Observation,
     RunSummary,
     StepRecord,

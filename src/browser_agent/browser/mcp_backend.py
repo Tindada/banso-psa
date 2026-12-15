@@ -10,7 +10,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import ValidationError
 
-from browser_agent.trace.models import Observation, ToolCall, ToolResult
+from browser_agent.models import Observation, ToolCall, ToolResult
 
 from .base import BrowserBackend
 from .tools import (

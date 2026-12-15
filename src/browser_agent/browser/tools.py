@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from browser_agent.trace.models import ToolCall
+from browser_agent.models import ToolCall
 
 
 class ToolArgs(BaseModel):
