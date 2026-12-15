@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import re
+from contextlib import AsyncExitStack
+from typing import Any
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from pydantic import ValidationError
+
+from browser_agent.trace.models import Observation, ToolCall, ToolResult
+
+from .base import BrowserBackend
+from .tools import (
+    ClickArgs,
+    DoneArgs,
+    GoBackArgs,
+    GotoArgs,
+    PressKeyArgs,
+    ScrollArgs,
+    SwitchTabArgs,
+    TypeArgs,
+    validate_tool_call,
+)
+
+MAX_SNAPSHOT_CHARS = 15_000
+
+_URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
+_TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
+_YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*?)```", re.DOTALL)
+
+
+def parse_mcp_observation(raw_text: str, max_chars: int = MAX_SNAPSHOT_CHARS) -> Observation:
+    """Parse @playwright/mcp text output into a structured Observation."""
+    url_match = _URL_RE.search(raw_text)
+    title_match = _TITLE_RE.search(raw_text)
+    yaml_match = _YAML_BLOCK_RE.search(raw_text)
+
+    url = url_match.group(1).strip() if url_match else ""
+    title = title_match.group(1).strip() if title_match else ""
+    snapshot_body = yaml_match.group(1).strip() if yaml_match else raw_text.strip()
+
+    raw_length = len(snapshot_body)
+    truncated = raw_length > max_chars
+    if truncated:
+        snapshot_body = (
+            snapshot_body[:max_chars]
+            + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
+        )
+
+    return Observation(
+        url=url,
+        title=title,
+        snapshot=snapshot_body,
+        raw_length=raw_length,
+        truncated=truncated,
+    )
+
+
+def _extract_text_content(mcp_result: Any) -> str:
+    """Join text blocks from an MCP CallToolResult."""
+    parts: list[str] = []
+    for item in getattr(mcp_result, "content", []) or []:
+        text = getattr(item, "text", None)
+        if text:
+            parts.append(text)
+    return "\n".join(parts).strip()
+
+
+class PlaywrightMCPBackend(BrowserBackend):
+    """BrowserBackend backed by Microsoft's official @playwright/mcp server over stdio."""
+
+    def __init__(self, headless: bool = False) -> None:
+        self.headless = headless
+        self._stack: AsyncExitStack | None = None
+        self._session: ClientSession | None = None
+
+    async def __aenter__(self) -> PlaywrightMCPBackend:
+        args = ["-y", "@playwright/mcp@latest"]
+        if self.headless:
+            args.append("--headless")
+
+        server = StdioServerParameters(command="npx", args=args)
+        stack = AsyncExitStack()
+        try:
+            read, write = await stack.enter_async_context(stdio_client(server))
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+        except BaseException:
+            await stack.aclose()
+            raise
+
+        self._stack = stack
+        self._session = session
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        if self._stack is not None:
+            await self._stack.aclose()
+            self._stack = None
+            self._session = None
+
+    def _require_session(self) -> ClientSession:
+        if self._session is None:
+            raise RuntimeError("PlaywrightMCPBackend must be used inside 'async with'")
+        return self._session
+
+    async def _call_mcp(self, name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+        session = self._require_session()
+        result = await session.call_tool(name, arguments)
+        text = _extract_text_content(result)
+        is_error = bool(getattr(result, "isError", False))
+        return (not is_error), text
+
+    async def observe(self) -> Observation:
+        ok, text = await self._call_mcp("browser_snapshot", {})
+        if not ok:
+            return Observation(snapshot=f"[Failed to capture snapshot: {text}]")
+        return parse_mcp_observation(text)
+
+    async def execute(self, call: ToolCall) -> ToolResult:
+        try:
+            parsed = validate_tool_call(call)
+        except (ValidationError, ValueError) as exc:
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=False,
+                content=f"Invalid tool arguments: {exc}",
+            )
+
+        if isinstance(parsed, DoneArgs):
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=True,
+                content="Task marked as done.",
+            )
+
+        try:
+            mcp_name, mcp_args = self._translate(parsed)
+            ok, raw_text = await self._call_mcp(mcp_name, mcp_args)
+        except Exception as exc:
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=False,
+                content=f"Tool execution error ({type(exc).__name__}): {exc}",
+            )
+
+        if not ok:
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=False,
+                content=raw_text or f"MCP tool '{mcp_name}' returned an error.",
+            )
+
+        obs = parse_mcp_observation(raw_text) if "Page URL:" in raw_text else None
+        if obs is not None:
+            summary = f"OK | url={obs.url} | title={obs.title}"
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=True,
+                content=summary,
+                url_after=obs.url,
+                title_after=obs.title,
+                snapshot_after=obs.snapshot,
+            )
+
+        return ToolResult(
+            tool_call_id=call.id,
+            name=call.name,
+            ok=True,
+            content=raw_text[:500] if raw_text else "OK",
+        )
+
+    @staticmethod
+    def _translate(parsed: Any) -> tuple[str, dict[str, Any]]:
+        if isinstance(parsed, GotoArgs):
+            return "browser_navigate", {"url": parsed.url}
+        if isinstance(parsed, ClickArgs):
+            return "browser_click", {
+                "element": parsed.description or f"element {parsed.ref}",
+                "ref": parsed.ref,
+            }
+        if isinstance(parsed, TypeArgs):
+            return "browser_type", {
+                "element": parsed.description or f"input {parsed.ref}",
+                "ref": parsed.ref,
+                "text": parsed.text,
+                "submit": parsed.submit,
+            }
+        if isinstance(parsed, PressKeyArgs):
+            return "browser_press_key", {"key": parsed.key}
+        if isinstance(parsed, ScrollArgs):
+            delta = parsed.amount if parsed.direction == "down" else -parsed.amount
+            fn = (
+                f"() => {{ window.scrollBy(0, {delta}); "
+                "return `Scrolled. scrollY=${Math.round(window.scrollY)}/` + "
+                "`${Math.max(0, document.documentElement.scrollHeight - window.innerHeight)}`; }"
+            )
+            return "browser_evaluate", {"function": fn}
+        if isinstance(parsed, GoBackArgs):
+            return "browser_navigate_back", {}
+        if isinstance(parsed, SwitchTabArgs):
+            return "browser_tabs", {"action": "select", "index": parsed.tab_index}
+        raise ValueError(f"Unsupported tool args: {type(parsed).__name__}")
