@@ -136,8 +136,7 @@ class PlaywrightMCPBackend(BrowserBackend):
             timeout=self.tool_timeout,
         )
         text = _extract_text_content(result)
-        is_error = bool(getattr(result, "isError", False))
-        return (not is_error), text
+        return (not bool(result.is_error)), text
 
     async def observe(self) -> Observation:
         try:
@@ -213,14 +212,10 @@ class PlaywrightMCPBackend(BrowserBackend):
         if isinstance(parsed, GotoArgs):
             return "browser_navigate", {"url": parsed.url}
         if isinstance(parsed, ClickArgs):
-            return "browser_click", {
-                "element": parsed.description or f"element {parsed.ref}",
-                "ref": parsed.ref,
-            }
+            return "browser_click", {"target": parsed.ref}
         if isinstance(parsed, TypeArgs):
             return "browser_type", {
-                "element": parsed.description or f"input {parsed.ref}",
-                "ref": parsed.ref,
+                "target": parsed.ref,
                 "text": parsed.text,
                 "submit": parsed.submit,
             }
