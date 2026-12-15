@@ -269,3 +269,38 @@ async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -
     assert "API key invalid" in step_json["fatal_error"]
     summary_json = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary_json["status"] == "failed"
+
+
+async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        observations=[Observation(url="https://a.example", title="A", snapshot="- text")],
+        results={},
+    )
+    llm = FakeLLM(
+        responses=[
+            LLMResponse(
+                content="All done.",
+                tool_calls=[
+                    ToolCall(id="c1", name="done", arguments={"answer": "OK", "success": True})
+                ],
+            )
+        ]
+    )
+
+    with pytest.raises(ValueError, match="max_steps"):
+        BrowserAgent(browser=browser, llm=llm, max_steps=0, runs_dir=tmp_path)
+
+    def broken_callback(_: StepRecord) -> None:
+        raise RuntimeError("UI print failed")
+
+    agent = BrowserAgent(
+        browser=browser,
+        llm=llm,
+        max_steps=5,
+        runs_dir=tmp_path,
+        on_step=broken_callback,
+    )
+    summary = await agent.run("Test callback isolation")
+    assert summary.status == "completed"
+    assert summary.success is True
+    assert summary.final_answer == "OK"

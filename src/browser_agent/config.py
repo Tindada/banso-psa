@@ -23,7 +23,7 @@ class AgentConfig:
     ) -> AgentConfig:
         load_dotenv()
         resolved_model = model or os.getenv("BROWSER_AGENT_MODEL", "deepseek/deepseek-flash")
-        api_key = os.getenv("DEEPSEEK_API_KEY") if "deepseek" in resolved_model else None
+        api_key = os.getenv("DEEPSEEK_API_KEY") if resolved_model.startswith("deepseek/") else None
         return cls(
             model=resolved_model,
             max_steps=max_steps if max_steps is not None else 20,

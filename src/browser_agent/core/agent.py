@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Callable
 
 from pydantic import ValidationError
@@ -31,6 +32,8 @@ class BrowserAgent:
         runs_dir: str | Path = "runs",
         on_step: Callable[[StepRecord], None] | None = None,
     ) -> None:
+        if max_steps < 1:
+            raise ValueError("max_steps must be >= 1")
         self.browser = browser
         self.llm = llm
         self.context_builder = context_builder or SimpleContextBuilder()
@@ -147,7 +150,10 @@ class BrowserAgent:
                         history.append(step.record)
 
                 if self.on_step:
-                    self.on_step(step.record)
+                    try:
+                        self.on_step(step.record)
+                    except Exception as exc:
+                        print(f"[on_step callback error] {exc}", file=sys.stderr)
 
                 if done_called:
                     break

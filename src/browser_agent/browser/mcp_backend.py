@@ -25,9 +25,11 @@ from .tools import (
 )
 
 MAX_SNAPSHOT_CHARS = 15_000
+DEFAULT_MCP_PACKAGE = "@playwright/mcp@0.0.87"
 
 _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
+_SCROLL_RESULT_RE = re.compile(r"Scrolled\. scrollY=\d+/\d+")
 _YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
 _YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
 
@@ -85,7 +87,7 @@ class PlaywrightMCPBackend(BrowserBackend):
         self._session: ClientSession | None = None
 
     async def __aenter__(self) -> PlaywrightMCPBackend:
-        args = ["-y", "@playwright/mcp@latest"]
+        args = ["-y", DEFAULT_MCP_PACKAGE]
         if self.headless:
             args.append("--headless")
 
@@ -125,7 +127,12 @@ class PlaywrightMCPBackend(BrowserBackend):
         return (not is_error), text
 
     async def observe(self) -> Observation:
-        ok, text = await self._call_mcp("browser_snapshot", {})
+        try:
+            ok, text = await self._call_mcp("browser_snapshot", {})
+        except Exception as exc:
+            return Observation(
+                snapshot=f"[Failed to capture snapshot ({type(exc).__name__}): {exc}]"
+            )
         if not ok:
             return Observation(snapshot=f"[Failed to capture snapshot: {text}]")
         return parse_mcp_observation(text)
@@ -170,7 +177,9 @@ class PlaywrightMCPBackend(BrowserBackend):
 
         obs = parse_mcp_observation(raw_text) if _URL_RE.search(raw_text) else None
         if obs is not None:
-            summary = f"OK | url={obs.url} | title={obs.title}"
+            scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
+            prefix = scroll_match.group(0) if scroll_match else "OK"
+            summary = f"{prefix} | url={obs.url} | title={obs.title}"
             return ToolResult(
                 tool_call_id=call.id,
                 name=call.name,
