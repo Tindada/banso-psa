@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from contextlib import AsyncExitStack
+from pathlib import Path
+import re
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -30,6 +31,7 @@ DEFAULT_MCP_PACKAGE = "@playwright/mcp@0.0.87"
 _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
 _SCROLL_RESULT_RE = re.compile(r"Scrolled\. scrollY=\d+/\d+")
+_SNAPSHOT_FILE_RE = re.compile(r"^- \[Snapshot\]\(([^)]+\.ya?ml)\)$", re.MULTILINE)
 _YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
 _YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
 
@@ -42,7 +44,18 @@ def parse_mcp_observation(raw_text: str, max_chars: int = MAX_SNAPSHOT_CHARS) ->
 
     url = url_match.group(1).strip() if url_match else ""
     title = title_match.group(1).strip() if title_match else ""
-    snapshot_body = yaml_match.group(1).strip() if yaml_match else raw_text.strip()
+    if yaml_match:
+        snapshot_body = yaml_match.group(1).strip()
+    else:
+        file_match = _SNAPSHOT_FILE_RE.search(raw_text)
+        snapshot_body = raw_text.strip()
+        if file_match:
+            snap_path = Path(file_match.group(1).strip())
+            if snap_path.is_file():
+                try:
+                    snapshot_body = snap_path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    pass
 
     raw_length = len(snapshot_body)
     truncated = raw_length > max_chars

@@ -34,6 +34,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
     )
     llm = LLMClient(model=cfg.model, api_key=cfg.api_key)
 
+    print(f"Starting browser ({'headless' if cfg.headless else 'headed'})...", flush=True)
     async with PlaywrightMCPBackend(headless=cfg.headless) as browser:
         agent = BrowserAgent(
             browser=browser,

@@ -106,7 +106,7 @@ def test_tool_schemas_and_validation() -> None:
         validate_tool_call(ToolCall(id="6", name="nonexistent", arguments={}))
 
 
-def test_parse_mcp_observation_with_embedded_fences_and_truncation() -> None:
+def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Path) -> None:
     raw = (
         "### Page state\n"
         "- Page URL: https://github.com/example/repo\n"
@@ -126,6 +126,22 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation() -> None:
     obs_trunc = parse_mcp_observation(raw, max_chars=20)
     assert obs_trunc.truncated is True
     assert "Snapshot truncated" in obs_trunc.snapshot
+
+    # File-referenced snapshot (used by @playwright/mcp@0.0.87 for large pages)
+    snap_file = tmp_path / "page.yml"
+    snap_file.write_text('- link "Top Story" [ref=f1e40]\n', encoding="utf-8")
+    raw_ref = (
+        "### Page\n"
+        "- Page URL: https://news.ycombinator.com/\n"
+        "- Page Title: Hacker News\n"
+        "### Snapshot r1\n"
+        f"- [Snapshot]({snap_file})\n"
+    )
+    obs_file = parse_mcp_observation(raw_ref, max_chars=5000)
+    assert obs_file.url == "https://news.ycombinator.com/"
+    assert obs_file.title == "Hacker News"
+    assert "Top Story" in obs_file.snapshot
+    assert obs_file.truncated is False
 
 
 def test_context_builder_never_emits_consecutive_user_messages() -> None:
