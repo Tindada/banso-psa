@@ -16,6 +16,7 @@ from browser_agent.llm.client import LLMClient
 from browser_agent.trace.models import (
     LLMResponse,
     Observation,
+    StepRecord,
     ToolCall,
     ToolResult,
     UsageStats,
@@ -82,31 +83,79 @@ def test_tool_schemas_and_validation() -> None:
     valid = validate_tool_call(ToolCall(id="1", name="click", arguments={"ref": "e5"}))
     assert valid.ref == "e5"  # type: ignore[attr-defined]
 
+    # Missing required field
     with pytest.raises(ValidationError):
         validate_tool_call(ToolCall(id="2", name="click", arguments={}))
 
+    # Extra/malformed JSON error keys must be rejected even on parameterless tools
+    with pytest.raises(ValidationError):
+        validate_tool_call(
+            ToolCall(id="3", name="go_back", arguments={"__json_error__": "bad json"})
+        )
+
+    # URL scheme guard on goto
+    assert validate_tool_call(
+        ToolCall(id="4", name="goto", arguments={"url": "https://example.com"})
+    )
+    with pytest.raises(ValidationError):
+        validate_tool_call(
+            ToolCall(id="5", name="goto", arguments={"url": "file:///etc/passwd"})
+        )
+
     with pytest.raises(ValueError, match="Unknown tool"):
-        validate_tool_call(ToolCall(id="3", name="nonexistent", arguments={}))
+        validate_tool_call(ToolCall(id="6", name="nonexistent", arguments={}))
 
 
-def test_parse_mcp_observation_and_truncation() -> None:
+def test_parse_mcp_observation_with_embedded_fences_and_truncation() -> None:
     raw = (
         "### Page state\n"
-        "- Page URL: https://news.ycombinator.com/\n"
-        "- Page Title: Hacker News\n"
+        "- Page URL: https://github.com/example/repo\n"
+        "- Page Title: Example Repo\n"
         "- Page Snapshot:\n"
         "```yaml\n"
-        "- link \"Top Story\" [ref=e1]\n"
+        '- code "```python\\nprint(1)\\n```" [ref=e1]\n'
+        '- link "Issues" [ref=e2]\n'
         "```\n"
     )
-    obs = parse_mcp_observation(raw, max_chars=20)
-    assert obs.url == "https://news.ycombinator.com/"
-    assert obs.title == "Hacker News"
-    assert obs.truncated is True
-    assert "Snapshot truncated" in obs.snapshot
+    obs_full = parse_mcp_observation(raw, max_chars=5000)
+    assert obs_full.url == "https://github.com/example/repo"
+    assert obs_full.title == "Example Repo"
+    assert '[ref=e2]' in obs_full.snapshot
+    assert obs_full.truncated is False
+
+    obs_trunc = parse_mcp_observation(raw, max_chars=20)
+    assert obs_trunc.truncated is True
+    assert "Snapshot truncated" in obs_trunc.snapshot
 
 
-async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path) -> None:
+def test_context_builder_never_emits_consecutive_user_messages() -> None:
+    builder = SimpleContextBuilder()
+    obs = Observation(url="https://a.example", title="A", snapshot="- link [ref=e1]")
+
+    # Step 1: single user message combining task and page state
+    step1_msgs = builder.build("Find title", [], obs)
+    assert [m["role"] for m in step1_msgs] == ["system", "user"]
+    assert "Task: Find title" in step1_msgs[1]["content"]
+    assert "Accessibility Snapshot:" in step1_msgs[1]["content"]
+
+    # After a step with no tool calls: reminder and new observation merged into one user message
+    no_tool_step = StepRecord(step=1, assistant_content="Thinking without tool")
+    step2_msgs = builder.build("Find title", [no_tool_step], obs)
+    roles = [m["role"] for m in step2_msgs]
+    for a, b in zip(roles, roles[1:]):
+        assert not (a == "user" and b == "user")
+    assert "No tool was called" in step2_msgs[-1]["content"]
+    assert "Accessibility Snapshot:" in step2_msgs[-1]["content"]
+
+
+async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_path: Path) -> None:
+    obs_b = Observation(
+        url="https://b.example",
+        title="Page B",
+        snapshot='- heading "Welcome to B" [ref=e10]',
+        raw_length=33,
+        truncated=False,
+    )
     browser = FakeBrowser(
         observations=[
             Observation(
@@ -121,9 +170,7 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
                 name="click",
                 ok=True,
                 content="OK | url=https://b.example | title=Page B",
-                url_after="https://b.example",
-                title_after="Page B",
-                snapshot_after='- heading "Welcome to B" [ref=e10]',
+                observation_after=obs_b,
             ),
             # call_2 should NOT be executed because call_1 navigated to a new URL
             "call_2": ToolResult(
@@ -159,12 +206,14 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
         ]
     )
 
+    seen_latencies: list[float] = []
     agent = BrowserAgent(
         browser=browser,
         llm=llm,
         context_builder=SimpleContextBuilder(),
         max_steps=5,
         runs_dir=tmp_path,
+        on_step=lambda rec: seen_latencies.append(rec.latency_ms),
     )
     summary = await agent.run("Go to Page B")
 
@@ -174,8 +223,11 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
     assert summary.steps == 2
     assert summary.total_prompt_tokens == 220
     assert summary.total_cached_tokens == 140
-    # call_2 was skipped after URL changed from a.example -> b.example
     assert browser.executed == ["call_1"]
+
+    # on_step must fire AFTER StepSpan.__aexit__ calculates latency_ms
+    assert len(seen_latencies) == 2
+    assert all(ms > 0 for ms in seen_latencies)
 
     # Verify strict 1-to-1 tool_call_id pairing and reasoning_content passthrough on step 2
     step2_msgs = llm.seen_messages[1]
@@ -185,10 +237,14 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
     assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2"]
     assert "Skipped:" in tool_msgs[1]["content"]
 
-    # Verify trace files persisted on disk
+    # Verify trace files persisted on disk (full observation kept, bloated observation_after stripped)
     run_dir = Path(summary.run_dir)
     lines = (run_dir / "trajectory.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 2
+    step1_logged = json.loads(lines[0])
+    assert step1_logged["observation"]["url"] == "https://a.example"
+    assert '[ref=e1]' in step1_logged["observation"]["snapshot"]
+    assert step1_logged["tool_results"][0]["observation_after"] is None
     saved_summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert saved_summary["status"] == "completed"
 

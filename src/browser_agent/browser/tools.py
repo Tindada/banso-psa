@@ -1,17 +1,30 @@
 from __future__ import annotations
 
 from typing import Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from browser_agent.trace.models import ToolCall
 
 
-class GotoArgs(BaseModel):
+class ToolArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GotoArgs(ToolArgs):
     url: str = Field(description="The full URL to navigate to (e.g. https://example.com).")
 
+    @field_validator("url")
+    @classmethod
+    def validate_http_scheme(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("URL must use http:// or https:// with a valid host.")
+        return value.strip()
 
-class ClickArgs(BaseModel):
+
+class ClickArgs(ToolArgs):
     ref: str = Field(description="Element ref ID from the latest page snapshot (e.g. 'e12').")
     description: str = Field(
         default="",
@@ -19,7 +32,7 @@ class ClickArgs(BaseModel):
     )
 
 
-class TypeArgs(BaseModel):
+class TypeArgs(ToolArgs):
     ref: str = Field(description="Input element ref ID from the latest page snapshot.")
     text: str = Field(description="Text to type into the input element.")
     submit: bool = Field(
@@ -32,13 +45,13 @@ class TypeArgs(BaseModel):
     )
 
 
-class PressKeyArgs(BaseModel):
+class PressKeyArgs(ToolArgs):
     key: str = Field(
         description="Key name to press (e.g. 'Enter', 'Escape', 'Tab', 'ArrowDown')."
     )
 
 
-class ScrollArgs(BaseModel):
+class ScrollArgs(ToolArgs):
     direction: Literal["down", "up"] = Field(
         default="down",
         description="Scroll direction: 'down' or 'up'.",
@@ -51,18 +64,18 @@ class ScrollArgs(BaseModel):
     )
 
 
-class GoBackArgs(BaseModel):
+class GoBackArgs(ToolArgs):
     pass
 
 
-class SwitchTabArgs(BaseModel):
+class SwitchTabArgs(ToolArgs):
     tab_index: int = Field(
         ge=0,
         description="Zero-based index of the browser tab to switch to.",
     )
 
 
-class DoneArgs(BaseModel):
+class DoneArgs(ToolArgs):
     answer: str = Field(
         description="Final answer or summary of the completed task (or explanation if impossible)."
     )

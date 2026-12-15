@@ -57,12 +57,12 @@ class BrowserAgent:
                         arguments={"url": start_url},
                     )
                 )
-                if init_res.ok and init_res.snapshot_after:
+                if init_res.ok and init_res.observation_after is not None:
+                    cached_obs = init_res.observation_after
+                elif not init_res.ok:
                     cached_obs = Observation(
-                        url=init_res.url_after or start_url,
-                        title=init_res.title_after or "",
-                        snapshot=init_res.snapshot_after,
-                        raw_length=len(init_res.snapshot_after),
+                        url=start_url,
+                        snapshot=f"[Initial navigation to {start_url} failed: {init_res.content}]",
                     )
 
             done_called = False
@@ -79,87 +79,75 @@ class BrowserAgent:
                     if not response.tool_calls:
                         step.record_tool_results([])
                         history.append(step.record)
-                        if self.on_step:
-                            self.on_step(step.record)
-                        continue
+                    else:
+                        results: list[ToolResult] = []
+                        aborted_reason: str | None = None
+                        current_url = obs.url
 
-                    results: list[ToolResult] = []
-                    aborted_reason: str | None = None
-                    current_url = obs.url
-
-                    for tc in response.tool_calls:
-                        if aborted_reason is not None:
-                            results.append(
-                                ToolResult(
-                                    tool_call_id=tc.id,
-                                    name=tc.name,
-                                    ok=False,
-                                    skipped=True,
-                                    content=f"Skipped: {aborted_reason}",
-                                )
-                            )
-                            continue
-
-                        if tc.name == "done":
-                            try:
-                                done_args = DoneArgs.model_validate(tc.arguments)
-                            except ValidationError as exc:
+                        for tc in response.tool_calls:
+                            if aborted_reason is not None:
                                 results.append(
                                     ToolResult(
                                         tool_call_id=tc.id,
                                         name=tc.name,
                                         ok=False,
-                                        content=f"Invalid done arguments: {exc}",
+                                        skipped=True,
+                                        content=f"Skipped: {aborted_reason}",
                                     )
                                 )
-                                aborted_reason = "previous action failed"
                                 continue
 
-                            trace_run.mark_done(
-                                answer=done_args.answer,
-                                success=done_args.success,
-                            )
-                            results.append(
-                                ToolResult(
-                                    tool_call_id=tc.id,
-                                    name=tc.name,
-                                    ok=True,
-                                    content="Task completed.",
-                                )
-                            )
-                            done_called = True
-                            aborted_reason = "task already marked done"
-                            continue
+                            if tc.name == "done":
+                                try:
+                                    done_args = DoneArgs.model_validate(tc.arguments)
+                                except ValidationError as exc:
+                                    results.append(
+                                        ToolResult(
+                                            tool_call_id=tc.id,
+                                            name=tc.name,
+                                            ok=False,
+                                            content=f"Invalid done arguments: {exc}",
+                                        )
+                                    )
+                                    aborted_reason = "previous action failed"
+                                    continue
 
-                        res = await self.browser.execute(tc)
-                        results.append(res)
-
-                        if not res.ok:
-                            aborted_reason = "previous action failed"
-                            cached_obs = None
-                        else:
-                            if res.snapshot_after:
-                                cached_obs = Observation(
-                                    url=res.url_after or current_url,
-                                    title=res.title_after or obs.title,
-                                    snapshot=res.snapshot_after,
-                                    raw_length=len(res.snapshot_after),
+                                trace_run.mark_done(
+                                    answer=done_args.answer,
+                                    success=done_args.success,
                                 )
-                            else:
+                                results.append(
+                                    ToolResult(
+                                        tool_call_id=tc.id,
+                                        name=tc.name,
+                                        ok=True,
+                                        content="Task completed.",
+                                    )
+                                )
+                                done_called = True
+                                aborted_reason = "task already marked done"
+                                continue
+
+                            res = await self.browser.execute(tc)
+                            results.append(res)
+
+                            if not res.ok:
+                                aborted_reason = "previous action failed"
                                 cached_obs = None
+                            else:
+                                obs_after = res.observation_after
+                                cached_obs = obs_after
+                                if obs_after is not None and obs_after.url and obs_after.url != current_url:
+                                    aborted_reason = (
+                                        f"page navigated from {current_url or '(blank)'} to {obs_after.url}; "
+                                        "observe updated page before further actions"
+                                    )
 
-                            if res.url_after and current_url and res.url_after != current_url:
-                                aborted_reason = (
-                                    f"page navigated from {current_url} to {res.url_after}; "
-                                    "observe updated page before further actions"
-                                )
-                            elif res.url_after:
-                                current_url = res.url_after
+                        step.record_tool_results(results)
+                        history.append(step.record)
 
-                    step.record_tool_results(results)
-                    history.append(step.record)
-                    if self.on_step:
-                        self.on_step(step.record)
+                if self.on_step:
+                    self.on_step(step.record)
 
                 if done_called:
                     break

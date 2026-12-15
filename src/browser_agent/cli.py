@@ -12,7 +12,8 @@ from browser_agent.trace.models import StepRecord
 
 
 def _print_step(step: StepRecord) -> None:
-    print(f"\n[Step {step.step}] {step.url or '(blank)'}")
+    url = step.observation.url if step.observation else ""
+    print(f"\n[Step {step.step}] {url or '(blank)'}")
     if step.assistant_content:
         print(f"  Thought: {step.assistant_content.strip()}")
     for tc, tr in zip(step.tool_calls, step.tool_results):
@@ -57,6 +58,13 @@ async def _run_cli(args: argparse.Namespace) -> int:
     return 0 if summary.success else 1
 
 
+def _positive_int(value: str) -> int:
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return parsed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="browser-agent",
@@ -65,7 +73,7 @@ def main() -> None:
     parser.add_argument("task", help="Natural language task for the browser agent.")
     parser.add_argument("--url", default=None, help="Optional starting URL.")
     parser.add_argument("--model", default=None, help="LiteLLM model name (default: deepseek/deepseek-flash).")
-    parser.add_argument("--max-steps", type=int, default=20, help="Maximum steps (default: 20).")
+    parser.add_argument("--max-steps", type=_positive_int, default=20, help="Maximum steps >= 1 (default: 20).")
     parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
     args = parser.parse_args()
 

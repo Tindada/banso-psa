@@ -27,9 +27,7 @@ class ToolResult(BaseModel):
     name: str
     ok: bool
     content: str
-    url_after: str | None = None
-    title_after: str | None = None
-    snapshot_after: str | None = None
+    observation_after: Observation | None = None
     skipped: bool = False
 
 
@@ -53,9 +51,7 @@ class StepRecord(BaseModel):
     timestamp: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
-    url: str = ""
-    title: str = ""
-    snapshot_chars: int = 0
+    observation: Observation | None = None
     assistant_content: str | None = None
     reasoning_content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from contextlib import AsyncExitStack
 from typing import Any
@@ -27,14 +28,15 @@ MAX_SNAPSHOT_CHARS = 15_000
 
 _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
-_YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*?)```", re.DOTALL)
+_YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
+_YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
 
 
 def parse_mcp_observation(raw_text: str, max_chars: int = MAX_SNAPSHOT_CHARS) -> Observation:
     """Parse @playwright/mcp text output into a structured Observation."""
     url_match = _URL_RE.search(raw_text)
     title_match = _TITLE_RE.search(raw_text)
-    yaml_match = _YAML_BLOCK_RE.search(raw_text)
+    yaml_match = _YAML_BLOCK_RE.search(raw_text) or _YAML_BLOCK_FALLBACK_RE.search(raw_text)
 
     url = url_match.group(1).strip() if url_match else ""
     title = title_match.group(1).strip() if title_match else ""
@@ -70,8 +72,15 @@ def _extract_text_content(mcp_result: Any) -> str:
 class PlaywrightMCPBackend(BrowserBackend):
     """BrowserBackend backed by Microsoft's official @playwright/mcp server over stdio."""
 
-    def __init__(self, headless: bool = False) -> None:
+    def __init__(
+        self,
+        headless: bool = False,
+        init_timeout: float = 60.0,
+        tool_timeout: float = 30.0,
+    ) -> None:
         self.headless = headless
+        self.init_timeout = init_timeout
+        self.tool_timeout = tool_timeout
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
 
@@ -85,7 +94,7 @@ class PlaywrightMCPBackend(BrowserBackend):
         try:
             read, write = await stack.enter_async_context(stdio_client(server))
             session = await stack.enter_async_context(ClientSession(read, write))
-            await session.initialize()
+            await asyncio.wait_for(session.initialize(), timeout=self.init_timeout)
         except BaseException:
             await stack.aclose()
             raise
@@ -107,7 +116,10 @@ class PlaywrightMCPBackend(BrowserBackend):
 
     async def _call_mcp(self, name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
         session = self._require_session()
-        result = await session.call_tool(name, arguments)
+        result = await asyncio.wait_for(
+            session.call_tool(name, arguments),
+            timeout=self.tool_timeout,
+        )
         text = _extract_text_content(result)
         is_error = bool(getattr(result, "isError", False))
         return (not is_error), text
@@ -156,7 +168,7 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=raw_text or f"MCP tool '{mcp_name}' returned an error.",
             )
 
-        obs = parse_mcp_observation(raw_text) if "Page URL:" in raw_text else None
+        obs = parse_mcp_observation(raw_text) if _URL_RE.search(raw_text) else None
         if obs is not None:
             summary = f"OK | url={obs.url} | title={obs.title}"
             return ToolResult(
@@ -164,9 +176,7 @@ class PlaywrightMCPBackend(BrowserBackend):
                 name=call.name,
                 ok=True,
                 content=summary,
-                url_after=obs.url,
-                title_after=obs.title,
-                snapshot_after=obs.snapshot,
+                observation_after=obs,
             )
 
         return ToolResult(

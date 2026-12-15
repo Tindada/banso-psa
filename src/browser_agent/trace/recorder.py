@@ -25,9 +25,7 @@ class StepSpan:
         self._start = 0.0
 
     def record_observation(self, obs: Observation) -> None:
-        self.record.url = obs.url
-        self.record.title = obs.title
-        self.record.snapshot_chars = len(obs.snapshot)
+        self.record.observation = obs
 
     def record_llm(self, response: LLMResponse) -> None:
         self.record.assistant_content = response.content
@@ -40,9 +38,9 @@ class StepSpan:
         self.run.total_cost_usd += response.usage.cost_usd
 
     def record_tool_results(self, results: list[ToolResult]) -> None:
-        # Exclude full snapshot_after from trajectory JSONL to keep logs compact
+        # Exclude full observation_after from trajectory JSONL to keep logs compact
         self.record.tool_results = [
-            r.model_copy(update={"snapshot_after": None}) for r in results
+            r.model_copy(update={"observation_after": None}) for r in results
         ]
 
     async def __aenter__(self) -> StepSpan:
@@ -54,7 +52,8 @@ class StepSpan:
         if exc_val is not None:
             self.record.fatal_error = f"{exc_type.__name__}: {exc_val}"
 
-        await asyncio.to_thread(self.run._append_step, self.record)
+        # Write synchronously so CancelledError / Ctrl+C cannot abort trace persistence
+        self.run._append_step(self.record)
         self.run.steps_count += 1
         # Never swallow exceptions inside a step; let TraceRun handle top-level fallback
         return False
@@ -150,7 +149,8 @@ class TraceRun:
             duration_s=round(time.perf_counter() - self._start, 2),
             run_dir=str(self.run_dir),
         )
-        await asyncio.to_thread(self._write_summary, self.summary)
+        # Write synchronously so CancelledError / Ctrl+C cannot abort summary persistence
+        self._write_summary(self.summary)
 
         if self.swallow_errors and exc_type is not None and issubclass(exc_type, Exception):
             return True

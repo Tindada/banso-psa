@@ -44,16 +44,23 @@ class LLMClient:
         raw = await litellm.acompletion(**kwargs)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
 
-        choice = raw.choices[0].message
+        choices = getattr(raw, "choices", None) or []
+        if not choices:
+            raise RuntimeError("LLM returned empty choices.")
+
+        choice = choices[0].message
         content = getattr(choice, "content", None)
         reasoning_content = getattr(choice, "reasoning_content", None)
 
         tool_calls: list[ToolCall] = []
         for tc in getattr(choice, "tool_calls", None) or []:
             raw_args = getattr(tc.function, "arguments", "") or "{}"
+            safe_raw_args = "{}"
             try:
                 parsed_args = json.loads(raw_args)
-                if not isinstance(parsed_args, dict):
+                if isinstance(parsed_args, dict):
+                    safe_raw_args = raw_args
+                else:
                     parsed_args = {"__invalid_json__": raw_args}
             except json.JSONDecodeError as exc:
                 parsed_args = {"__json_error__": str(exc), "__raw__": raw_args}
@@ -63,7 +70,7 @@ class LLMClient:
                     id=tc.id,
                     name=tc.function.name,
                     arguments=parsed_args,
-                    raw_arguments=raw_args,
+                    raw_arguments=safe_raw_args,
                 )
             )
 
@@ -75,7 +82,7 @@ class LLMClient:
         details = getattr(usage_obj, "prompt_tokens_details", None)
         if details is not None:
             cached_tokens = getattr(details, "cached_tokens", 0) or 0
-        elif usage_obj is not None:
+        if not cached_tokens and usage_obj is not None:
             cached_tokens = getattr(usage_obj, "cache_read_input_tokens", 0) or 0
 
         try:
