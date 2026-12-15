@@ -31,6 +31,7 @@ class StepSpan:
 
     def record_llm(self, response: LLMResponse) -> None:
         self.record.assistant_content = response.content
+        self.record.reasoning_content = response.reasoning_content
         self.record.tool_calls = list(response.tool_calls)
         self.record.usage = response.usage
         self.run.total_prompt_tokens += response.usage.prompt_tokens

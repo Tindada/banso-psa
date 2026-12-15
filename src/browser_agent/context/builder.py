@@ -53,6 +53,8 @@ class SimpleContextBuilder(ContextBuilder):
                 "role": "assistant",
                 "content": step.assistant_content or "",
             }
+            if step.reasoning_content is not None:
+                assistant_msg["reasoning_content"] = step.reasoning_content
             if step.tool_calls:
                 assistant_msg["tool_calls"] = [
                     {

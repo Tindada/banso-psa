@@ -64,7 +64,7 @@ def main() -> None:
     )
     parser.add_argument("task", help="Natural language task for the browser agent.")
     parser.add_argument("--url", default=None, help="Optional starting URL.")
-    parser.add_argument("--model", default=None, help="LiteLLM model name (default: deepseek/deepseek-chat).")
+    parser.add_argument("--model", default=None, help="LiteLLM model name (default: deepseek/deepseek-flash).")
     parser.add_argument("--max-steps", type=int, default=20, help="Maximum steps (default: 20).")
     parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
     args = parser.parse_args()

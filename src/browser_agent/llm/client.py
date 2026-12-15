@@ -14,7 +14,7 @@ class LLMClient:
 
     def __init__(
         self,
-        model: str = "deepseek/deepseek-chat",
+        model: str = "deepseek/deepseek-flash",
         api_key: str | None = None,
         timeout: float = 60.0,
         num_retries: int = 3,
@@ -46,6 +46,7 @@ class LLMClient:
 
         choice = raw.choices[0].message
         content = getattr(choice, "content", None)
+        reasoning_content = getattr(choice, "reasoning_content", None)
 
         tool_calls: list[ToolCall] = []
         for tc in getattr(choice, "tool_calls", None) or []:
@@ -84,6 +85,7 @@ class LLMClient:
 
         return LLMResponse(
             content=content,
+            reasoning_content=reasoning_content,
             tool_calls=tool_calls,
             usage=UsageStats(
                 prompt_tokens=prompt_tokens,

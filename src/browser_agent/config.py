@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 
 @dataclass
 class AgentConfig:
-    model: str = "deepseek/deepseek-chat"
+    model: str = "deepseek/deepseek-flash"
     max_steps: int = 20
     headless: bool = False
     api_key: str | None = None
@@ -22,7 +22,7 @@ class AgentConfig:
         headless: bool = False,
     ) -> AgentConfig:
         load_dotenv()
-        resolved_model = model or os.getenv("BROWSER_AGENT_MODEL", "deepseek/deepseek-chat")
+        resolved_model = model or os.getenv("BROWSER_AGENT_MODEL", "deepseek/deepseek-flash")
         api_key = os.getenv("DEEPSEEK_API_KEY") if "deepseek" in resolved_model else None
         return cls(
             model=resolved_model,

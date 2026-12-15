@@ -46,7 +46,7 @@ class FakeBrowser(BrowserBackend):
 
 class FakeLLM(LLMClient):
     def __init__(self, responses: list[LLMResponse | Exception]) -> None:
-        super().__init__(model="deepseek/deepseek-chat")
+        super().__init__(model="deepseek/deepseek-flash")
         self._responses = list(responses)
         self.seen_messages: list[list[dict[str, Any]]] = []
 
@@ -138,6 +138,7 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
         responses=[
             LLMResponse(
                 content="Click Go B then Other",
+                reasoning_content="Need to navigate to Page B first.",
                 tool_calls=[
                     ToolCall(id="call_1", name="click", arguments={"ref": "e1"}),
                     ToolCall(id="call_2", name="click", arguments={"ref": "e2"}),
@@ -176,8 +177,10 @@ async def test_multi_tool_url_change_circuit_breaker_and_pairing(tmp_path: Path)
     # call_2 was skipped after URL changed from a.example -> b.example
     assert browser.executed == ["call_1"]
 
-    # Verify strict 1-to-1 tool_call_id pairing in messages sent to LLM on step 2
+    # Verify strict 1-to-1 tool_call_id pairing and reasoning_content passthrough on step 2
     step2_msgs = llm.seen_messages[1]
+    assistant_msgs = [m for m in step2_msgs if m["role"] == "assistant"]
+    assert assistant_msgs[0]["reasoning_content"] == "Need to navigate to Page B first."
     tool_msgs = [m for m in step2_msgs if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2"]
     assert "Skipped:" in tool_msgs[1]["content"]

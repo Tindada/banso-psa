@@ -43,6 +43,7 @@ class UsageStats(BaseModel):
 
 class LLMResponse(BaseModel):
     content: str | None = None
+    reasoning_content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     usage: UsageStats = Field(default_factory=UsageStats)
 
@@ -56,6 +57,7 @@ class StepRecord(BaseModel):
     title: str = ""
     snapshot_chars: int = 0
     assistant_content: str | None = None
+    reasoning_content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_results: list[ToolResult] = Field(default_factory=list)
     usage: UsageStats = Field(default_factory=UsageStats)
