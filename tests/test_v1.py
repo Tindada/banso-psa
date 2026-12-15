@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from browser_agent.browser.base import BrowserBackend
 from browser_agent.browser.mcp_backend import parse_mcp_observation
 from browser_agent.browser.tools import get_openai_tools, validate_tool_call
+from browser_agent.config import AgentConfig
 from browser_agent.context.builder import SimpleContextBuilder
 from browser_agent.core.agent import BrowserAgent
 from browser_agent.llm.client import LLMClient
@@ -320,3 +321,25 @@ async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> No
     assert summary.status == "completed"
     assert summary.success is True
     assert summary.final_answer == "OK"
+
+
+def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("browser_agent.config.load_dotenv", lambda: None)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_BASE", raising=False)
+
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        AgentConfig.from_env()
+
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-4o")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("LLM_API_BASE", "https://proxy.example/v1")
+
+    cfg = AgentConfig.from_env()
+    assert cfg.model == "openai/gpt-4o"
+    assert cfg.api_key == "sk-test"
+    assert cfg.api_base == "https://proxy.example/v1"
+
+    cfg_override = AgentConfig.from_env(model="anthropic/claude-sonnet-4-5")
+    assert cfg_override.model == "anthropic/claude-sonnet-4-5"

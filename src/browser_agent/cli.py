@@ -27,12 +27,17 @@ def _print_step(step: StepRecord) -> None:
 
 
 async def _run_cli(args: argparse.Namespace) -> int:
-    cfg = AgentConfig.from_env(
-        model=args.model,
-        max_steps=args.max_steps,
-        headless=args.headless,
-    )
-    llm = LLMClient(model=cfg.model, api_key=cfg.api_key)
+    try:
+        cfg = AgentConfig.from_env(
+            model=args.model,
+            max_steps=args.max_steps,
+            headless=args.headless,
+        )
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+
+    llm = LLMClient(model=cfg.model, api_key=cfg.api_key, api_base=cfg.api_base)
 
     print(f"Starting browser ({'headless' if cfg.headless else 'headed'})...", flush=True)
     async with PlaywrightMCPBackend(headless=cfg.headless) as browser:
@@ -73,7 +78,7 @@ def main() -> None:
     )
     parser.add_argument("task", help="Natural language task for the browser agent.")
     parser.add_argument("--url", default=None, help="Optional starting URL.")
-    parser.add_argument("--model", default=None, help="LiteLLM model name (default: deepseek/deepseek-flash).")
+    parser.add_argument("--model", default=None, help="LiteLLM model name (overrides LLM_MODEL in .env).")
     parser.add_argument("--max-steps", type=_positive_int, default=20, help="Maximum steps >= 1 (default: 20).")
     parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
     args = parser.parse_args()

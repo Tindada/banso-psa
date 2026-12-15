@@ -1,13 +1,13 @@
 # browser-agent
 
-Minimal pure-text Browser Agent built on Python (`uv`), `@playwright/mcp`, and `LiteLLM` (default: DeepSeek).
+Minimal pure-text Browser Agent built on Python (`uv`), `@playwright/mcp`, and `LiteLLM`.
 
 ## Quick Start
 
-1. Configure your API key:
+1. Configure your model and API key in `.env`:
    ```bash
    cp .env.example .env
-   # Fill in DEEPSEEK_API_KEY
+   # Set LLM_MODEL, LLM_API_KEY (and optional LLM_API_BASE)
    ```
 
 2. Install dependencies:

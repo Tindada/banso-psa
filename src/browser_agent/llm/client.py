@@ -14,13 +14,15 @@ class LLMClient:
 
     def __init__(
         self,
-        model: str = "deepseek/deepseek-flash",
+        model: str,
         api_key: str | None = None,
+        api_base: str | None = None,
         timeout: float = 60.0,
         num_retries: int = 3,
     ) -> None:
         self.model = model
         self.api_key = api_key
+        self.api_base = api_base
         self.timeout = timeout
         self.num_retries = num_retries
 
@@ -40,6 +42,8 @@ class LLMClient:
         }
         if self.api_key:
             kwargs["api_key"] = self.api_key
+        if self.api_base:
+            kwargs["api_base"] = self.api_base
 
         raw = await litellm.acompletion(**kwargs)
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
