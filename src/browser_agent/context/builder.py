@@ -95,10 +95,16 @@ class SimpleContextBuilder(ContextBuilder):
             else:
                 _append_user(messages, NO_TOOL_REMINDER)
 
+        tabs_section = ""
+        if current_obs.tabs:
+            tabs_lines = "\n".join(f"- {t}" for t in current_obs.tabs)
+            tabs_section = f"Open Tabs:\n{tabs_lines}\n"
+
         obs_block = (
             "Current page state:\n"
             f"URL: {current_obs.url or '(blank)'}\n"
-            f"Title: {current_obs.title or '(none)'}\n\n"
+            f"Title: {current_obs.title or '(none)'}\n"
+            f"{tabs_section}\n"
             f"Accessibility Snapshot:\n{current_obs.snapshot}"
         )
         _append_user(messages, obs_block)

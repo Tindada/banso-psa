@@ -32,6 +32,7 @@ _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
 _SCROLL_RESULT_RE = re.compile(r"Scrolled\. scrollY=\d+/\d+")
 _SNAPSHOT_FILE_RE = re.compile(r"^- \[Snapshot\]\(([^)]+\.ya?ml)\)$", re.MULTILINE)
+_OPEN_TABS_RE = re.compile(r"### Open tabs\s*\n((?:- \d+:.*\n?)+)")
 _YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
 _YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
 
@@ -65,12 +66,22 @@ def parse_mcp_observation(raw_text: str, max_chars: int = MAX_SNAPSHOT_CHARS) ->
             + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
         )
 
+    tabs: list[str] = []
+    tabs_match = _OPEN_TABS_RE.search(raw_text)
+    if tabs_match:
+        tabs = [
+            line.lstrip("- ").strip()
+            for line in tabs_match.group(1).splitlines()
+            if line.strip()
+        ]
+
     return Observation(
         url=url,
         title=title,
         snapshot=snapshot_body,
         raw_length=raw_length,
         truncated=truncated,
+        tabs=tabs,
     )
 
 

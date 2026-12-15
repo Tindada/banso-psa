@@ -132,6 +132,9 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Pat
     snap_file = tmp_path / "page.yml"
     snap_file.write_text('- link "Top Story" [ref=f1e40]\n', encoding="utf-8")
     raw_ref = (
+        "### Open tabs\n"
+        "- 0: [](about:blank)\n"
+        "- 1: (current) [Hacker News](https://news.ycombinator.com/)\n"
         "### Page\n"
         "- Page URL: https://news.ycombinator.com/\n"
         "- Page Title: Hacker News\n"
@@ -141,18 +144,29 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Pat
     obs_file = parse_mcp_observation(raw_ref, max_chars=5000)
     assert obs_file.url == "https://news.ycombinator.com/"
     assert obs_file.title == "Hacker News"
+    assert obs_file.tabs == [
+        "0: [](about:blank)",
+        "1: (current) [Hacker News](https://news.ycombinator.com/)",
+    ]
     assert "Top Story" in obs_file.snapshot
     assert obs_file.truncated is False
 
 
 def test_context_builder_never_emits_consecutive_user_messages() -> None:
     builder = SimpleContextBuilder()
-    obs = Observation(url="https://a.example", title="A", snapshot="- link [ref=e1]")
+    obs = Observation(
+        url="https://a.example",
+        title="A",
+        snapshot="- link [ref=e1]",
+        tabs=["0: (current) [A](https://a.example)", "1: [B](https://b.example)"],
+    )
 
     # Step 1: single user message combining task and page state
     step1_msgs = builder.build("Find title", [], obs)
     assert [m["role"] for m in step1_msgs] == ["system", "user"]
     assert "Task: Find title" in step1_msgs[1]["content"]
+    assert "Open Tabs:" in step1_msgs[1]["content"]
+    assert "1: [B](https://b.example)" in step1_msgs[1]["content"]
     assert "Accessibility Snapshot:" in step1_msgs[1]["content"]
 
     # After a step with no tool calls: reminder and new observation merged into one user message
