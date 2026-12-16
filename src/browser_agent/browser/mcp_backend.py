@@ -6,8 +6,9 @@ from pathlib import Path
 import re
 from typing import Any
 
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession, StdioServerParameters, types as mcp_types
 from mcp.client.stdio import stdio_client
+from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
 from browser_agent.models import Observation, ToolCall, ToolResult
@@ -227,9 +228,15 @@ class PlaywrightMCPBackend(BrowserBackend):
     async def observe(self) -> Observation:
         try:
             ok, text = await self._call_mcp("browser_snapshot", {})
-        except Exception as exc:
+        except TimeoutError:
             return Observation(
-                snapshot=f"[Failed to capture snapshot ({type(exc).__name__}): {exc}]"
+                snapshot=f"[Failed to capture snapshot: timed out after {self.tool_timeout:.0f}s]"
+            )
+        except MCPError as exc:
+            if exc.code == mcp_types.CONNECTION_CLOSED:
+                raise
+            return Observation(
+                snapshot=f"[Failed to capture snapshot ({exc.code}): {exc.message}]"
             )
         if not ok:
             return Observation(snapshot=f"[Failed to capture snapshot: {text}]")
@@ -246,15 +253,24 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=f"Invalid tool arguments: {exc}",
             )
 
+        mcp_name, mcp_args = self._translate(parsed)
         try:
-            mcp_name, mcp_args = self._translate(parsed)
             ok, raw_text = await self._call_mcp(mcp_name, mcp_args)
-        except Exception as exc:
+        except TimeoutError:
             return ToolResult(
                 tool_call_id=call.id,
                 name=call.name,
                 ok=False,
-                content=f"Tool execution error ({type(exc).__name__}): {exc}",
+                content=f"Tool '{mcp_name}' timed out after {self.tool_timeout:.0f}s.",
+            )
+        except MCPError as exc:
+            if exc.code == mcp_types.CONNECTION_CLOSED:
+                raise
+            return ToolResult(
+                tool_call_id=call.id,
+                name=call.name,
+                ok=False,
+                content=f"MCP error ({exc.code}): {exc.message}",
             )
 
         if not ok:

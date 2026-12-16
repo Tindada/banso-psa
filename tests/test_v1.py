@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mcp import types as mcp_types
+from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
 from browser_agent.browser.base import BrowserBackend
@@ -652,3 +654,51 @@ async def test_context_switch_tools_always_trip_circuit_breaker(tmp_path: Path) 
     assert browser.executed == ["c1"]
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
     assert "Skipped:" in tool_msgs[1]["content"]
+
+
+async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = PlaywrightMCPBackend(tool_timeout=15.0)
+    click_call = ToolCall(id="c1", name="click", arguments={"ref": "e1"})
+
+    # 1. Missing 'async with' must raise RuntimeError instead of being swallowed
+    with pytest.raises(RuntimeError, match="async with"):
+        await backend.observe()
+    with pytest.raises(RuntimeError, match="async with"):
+        await backend.execute(click_call)
+
+    # 2. Broken pipe / CONNECTION_CLOSED must propagate as fatal errors
+    async def raise_broken_pipe(_: str, __: dict[str, Any]) -> tuple[bool, str]:
+        raise BrokenPipeError("pipe closed")
+
+    monkeypatch.setattr(backend, "_call_mcp", raise_broken_pipe)
+    with pytest.raises(BrokenPipeError):
+        await backend.observe()
+    with pytest.raises(BrokenPipeError):
+        await backend.execute(click_call)
+
+    async def raise_conn_closed(_: str, __: dict[str, Any]) -> tuple[bool, str]:
+        raise MCPError(mcp_types.CONNECTION_CLOSED, "Connection closed")
+
+    monkeypatch.setattr(backend, "_call_mcp", raise_conn_closed)
+    with pytest.raises(MCPError):
+        await backend.execute(click_call)
+
+    # 3. TimeoutError -> recoverable with explicit timeout duration
+    async def raise_timeout(_: str, __: dict[str, Any]) -> tuple[bool, str]:
+        raise TimeoutError()
+
+    monkeypatch.setattr(backend, "_call_mcp", raise_timeout)
+    obs = await backend.observe()
+    assert "timed out after 15s" in obs.snapshot
+    res = await backend.execute(click_call)
+    assert res.ok is False
+    assert "timed out after 15s" in res.content
+
+    # 4. Non-closed MCPError -> recoverable error result
+    async def raise_mcp_invalid(_: str, __: dict[str, Any]) -> tuple[bool, str]:
+        raise MCPError(-32602, "Invalid params")
+
+    monkeypatch.setattr(backend, "_call_mcp", raise_mcp_invalid)
+    res_err = await backend.execute(click_call)
+    assert res_err.ok is False
+    assert "Invalid params" in res_err.content
