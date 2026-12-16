@@ -101,6 +101,18 @@ class BrowserAgent:
                                 continue
 
                             if tc.name == "done":
+                                if tc.parse_error:
+                                    results.append(
+                                        ToolResult(
+                                            tool_call_id=tc.id,
+                                            name=tc.name,
+                                            ok=False,
+                                            content=f"Invalid done arguments: {tc.parse_error}",
+                                        )
+                                    )
+                                    aborted_reason = "previous action failed"
+                                    continue
+
                                 try:
                                     done_args = DoneArgs.model_validate(tc.arguments)
                                 except ValidationError as exc:

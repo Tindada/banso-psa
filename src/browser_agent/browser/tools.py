@@ -128,6 +128,8 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 def validate_tool_call(call: ToolCall) -> BaseModel:
     """Validate a ToolCall's name and arguments against its Pydantic model."""
+    if call.parse_error:
+        raise ValueError(call.parse_error)
     if call.name not in TOOL_SPECS:
         valid = ", ".join(TOOL_SPECS.keys())
         raise ValueError(f"Unknown tool '{call.name}'. Valid tools: {valid}")

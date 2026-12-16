@@ -20,6 +20,7 @@ class ToolCall(BaseModel):
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     raw_arguments: str = ""
+    parse_error: str | None = None
 
 
 class ToolResult(BaseModel):

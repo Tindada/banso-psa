@@ -57,24 +57,32 @@ class LLMClient:
         reasoning_content = getattr(choice, "reasoning_content", None)
 
         tool_calls: list[ToolCall] = []
-        for tc in getattr(choice, "tool_calls", None) or []:
-            raw_args = getattr(tc.function, "arguments", "") or "{}"
+        for idx, tc in enumerate(getattr(choice, "tool_calls", None) or []):
+            raw_args = (getattr(tc.function, "arguments", "") or "").strip() or "{}"
             safe_raw_args = "{}"
+            parse_error: str | None = None
             try:
                 parsed_args = json.loads(raw_args)
                 if isinstance(parsed_args, dict):
                     safe_raw_args = raw_args
                 else:
-                    parsed_args = {"__invalid_json__": raw_args}
+                    parse_error = (
+                        f"Tool arguments must be a JSON object, got {type(parsed_args).__name__} "
+                        f"(raw={raw_args[:200]!r})"
+                    )
+                    parsed_args = {}
             except json.JSONDecodeError as exc:
-                parsed_args = {"__json_error__": str(exc), "__raw__": raw_args}
+                parsed_args = {}
+                parse_error = f"Malformed JSON arguments: {exc} (raw={raw_args[:200]!r})"
 
+            call_id = (getattr(tc, "id", None) or "").strip() or f"call_{idx}"
             tool_calls.append(
                 ToolCall(
-                    id=tc.id,
+                    id=call_id,
                     name=tc.function.name,
                     arguments=parsed_args,
                     raw_arguments=safe_raw_args,
+                    parse_error=parse_error,
                 )
             )
 
