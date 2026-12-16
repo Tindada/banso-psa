@@ -45,7 +45,7 @@ class ContextBuilder(ABC):
 
 
 class SimpleContextBuilder(ContextBuilder):
-    """Minimal V1 context builder: immutable compact history + latest full snapshot at tail."""
+    """Replay prior decisions and tool results, then append only the current observation."""
 
     def __init__(self, system_prompt: str = SYSTEM_PROMPT) -> None:
         self.system_prompt = system_prompt

@@ -18,10 +18,11 @@ class GotoArgs(ToolArgs):
     @field_validator("url")
     @classmethod
     def validate_http_scheme(cls, value: str) -> str:
-        parsed = urlparse(value.strip())
+        value = value.strip()
+        parsed = urlparse(value)
         if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
             raise ValueError("URL must use http:// or https:// with a valid host.")
-        return value.strip()
+        return value
 
 
 class ClickArgs(ToolArgs):
@@ -86,24 +87,18 @@ TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
 }
 
 
-def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Remove redundant Pydantic title metadata to keep tool schemas compact and cache-friendly."""
-    cleaned = {k: v for k, v in schema.items() if k != "title"}
-    if "properties" in cleaned and isinstance(cleaned["properties"], dict):
-        cleaned["properties"] = {
-            prop_name: {pk: pv for pk, pv in prop_val.items() if pk != "title"}
-            for prop_name, prop_val in cleaned["properties"].items()
-        }
-    return cleaned
-
-
 def tool_schema(name: str, description: str, model: type[BaseModel]) -> dict[str, Any]:
+    parameters = model.model_json_schema()
+    parameters.pop("title", None)
+    for prop in parameters.get("properties", {}).values():
+        prop.pop("title", None)
+
     return {
         "type": "function",
         "function": {
             "name": name,
             "description": description,
-            "parameters": _clean_schema(model.model_json_schema()),
+            "parameters": parameters,
         },
     }
 
@@ -117,7 +112,7 @@ def validate_tool_call(call: ToolCall) -> BaseModel:
     if call.parse_error:
         raise ValueError(call.parse_error)
     if call.name not in TOOL_SPECS:
-        valid = ", ".join(TOOL_SPECS.keys())
+        valid = ", ".join(TOOL_SPECS)
         raise ValueError(f"Unknown tool '{call.name}'. Valid tools: {valid}")
     _, model_cls = TOOL_SPECS[call.name]
     return model_cls.model_validate(call.arguments)

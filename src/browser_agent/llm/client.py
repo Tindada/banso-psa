@@ -9,6 +9,26 @@ import litellm
 from browser_agent.models import LLMResponse, ToolCall, UsageStats
 
 
+def _parse_tool_call(call: Any) -> ToolCall:
+    """Keep valid arguments verbatim and replay invalid ones as a safe JSON object."""
+    raw = (getattr(call.function, "arguments", "") or "").strip() or "{}"
+    try:
+        arguments = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        error = f"Malformed JSON arguments: {exc}"
+    else:
+        if isinstance(arguments, dict):
+            return ToolCall(id=call.id, name=call.function.name, arguments=arguments, raw_arguments=raw)
+        error = f"Tool arguments must be a JSON object, got {type(arguments).__name__}"
+
+    return ToolCall(
+        id=call.id,
+        name=call.function.name,
+        raw_arguments="{}",
+        parse_error=f"{error} (raw={raw[:200]!r})",
+    )
+
+
 class LLMClient:
     """Thin async wrapper around litellm.acompletion (non-streaming)."""
 
@@ -53,48 +73,14 @@ class LLMClient:
             raise RuntimeError("LLM returned empty choices.")
 
         choice = choices[0].message
-        content = getattr(choice, "content", None)
-        reasoning_content = getattr(choice, "reasoning_content", None)
-
-        tool_calls: list[ToolCall] = []
-        for tc in getattr(choice, "tool_calls", None) or []:
-            raw_args = (getattr(tc.function, "arguments", "") or "").strip() or "{}"
-            safe_raw_args = "{}"
-            parse_error: str | None = None
-            try:
-                parsed_args = json.loads(raw_args)
-                if isinstance(parsed_args, dict):
-                    safe_raw_args = raw_args
-                else:
-                    parse_error = (
-                        f"Tool arguments must be a JSON object, got {type(parsed_args).__name__} "
-                        f"(raw={raw_args[:200]!r})"
-                    )
-                    parsed_args = {}
-            except json.JSONDecodeError as exc:
-                parsed_args = {}
-                parse_error = f"Malformed JSON arguments: {exc} (raw={raw_args[:200]!r})"
-
-            tool_calls.append(
-                ToolCall(
-                    id=tc.id,
-                    name=tc.function.name,
-                    arguments=parsed_args,
-                    raw_arguments=safe_raw_args,
-                    parse_error=parse_error,
-                )
-            )
-
-        usage_obj = getattr(raw, "usage", None)
-        prompt_tokens = getattr(usage_obj, "prompt_tokens", 0) or 0
-        completion_tokens = getattr(usage_obj, "completion_tokens", 0) or 0
-
-        cached_tokens = 0
-        details = getattr(usage_obj, "prompt_tokens_details", None)
-        if details is not None:
-            cached_tokens = getattr(details, "cached_tokens", 0) or 0
-        if not cached_tokens and usage_obj is not None:
-            cached_tokens = getattr(usage_obj, "cache_read_input_tokens", 0) or 0
+        tool_calls = [_parse_tool_call(tc) for tc in getattr(choice, "tool_calls", None) or []]
+        usage = getattr(raw, "usage", None)
+        details = getattr(usage, "prompt_tokens_details", None)
+        cached_tokens = (
+            getattr(details, "cached_tokens", 0)
+            or getattr(usage, "cache_read_input_tokens", 0)
+            or 0
+        )
 
         try:
             cost_usd = float(litellm.completion_cost(completion_response=raw))
@@ -102,12 +88,12 @@ class LLMClient:
             cost_usd = 0.0
 
         return LLMResponse(
-            content=content,
-            reasoning_content=reasoning_content,
+            content=getattr(choice, "content", None),
+            reasoning_content=getattr(choice, "reasoning_content", None),
             tool_calls=tool_calls,
             usage=UsageStats(
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
+                prompt_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                completion_tokens=getattr(usage, "completion_tokens", 0) or 0,
                 cached_tokens=cached_tokens,
                 cost_usd=round(cost_usd, 6),
                 latency_ms=latency_ms,

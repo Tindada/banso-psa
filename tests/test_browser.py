@@ -144,6 +144,23 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     assert obs_result_only.url == ""
 
 
+async def test_blank_page_fields_do_not_consume_snapshot_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = PlaywrightMCPBackend()
+    raw = (
+        "### Page state\n- Page URL: \n- Page Title: \n- Page Snapshot:\n"
+        "```yaml\n- link [ref=e1]\n```"
+    )
+
+    async def fake_call_mcp(name, arguments):
+        return True, raw
+
+    monkeypatch.setattr(backend, "_call_mcp", fake_call_mcp)
+    obs = await backend.observe()
+    assert (obs.url, obs.title, obs.snapshot) == ("", "", "- link [ref=e1]")
+    result = await backend.execute(ToolCall(id="b", name="go_back"))
+    assert result.ok and result.url_after is None
+
+
 async def test_mcp_backend_execute_truncates_long_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

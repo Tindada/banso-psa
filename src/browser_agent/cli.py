@@ -6,7 +6,7 @@ import sys
 
 from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
 from browser_agent.config import AgentConfig
-from browser_agent.core.agent import BrowserAgent
+from browser_agent.core.agent import DEFAULT_MAX_STEPS, BrowserAgent
 from browser_agent.llm.client import LLMClient
 from browser_agent.models import StepRecord
 
@@ -28,23 +28,19 @@ def _print_step(step: StepRecord) -> None:
 
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
-        cfg = AgentConfig.from_env(
-            model=args.model,
-            max_steps=args.max_steps,
-            headless=args.headless,
-        )
+        cfg = AgentConfig.from_env(model=args.model)
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
     llm = LLMClient(model=cfg.model, api_key=cfg.api_key, api_base=cfg.api_base)
 
-    print(f"Starting browser ({'headless' if cfg.headless else 'headed'})...", flush=True)
-    async with PlaywrightMCPBackend(headless=cfg.headless) as browser:
+    print(f"Starting browser ({'headless' if args.headless else 'headed'})...", flush=True)
+    async with PlaywrightMCPBackend(headless=args.headless) as browser:
         agent = BrowserAgent(
             browser=browser,
             llm=llm,
-            max_steps=cfg.max_steps,
+            max_steps=args.max_steps,
             on_step=_print_step,
         )
         summary = await agent.run(task=args.task, start_url=args.url)
@@ -79,9 +75,12 @@ def main() -> None:
         description="Minimal pure-text Browser Agent powered by @playwright/mcp and LiteLLM.",
     )
     parser.add_argument("task", help="Natural language task for the browser agent.")
-    parser.add_argument("--url", default=None, help="Optional starting URL.")
-    parser.add_argument("--model", default=None, help="LiteLLM model name (overrides LLM_MODEL in .env).")
-    parser.add_argument("--max-steps", type=_positive_int, default=20, help="Maximum steps >= 1 (default: 20).")
+    parser.add_argument("--url", help="Optional starting URL.")
+    parser.add_argument("--model", help="LiteLLM model name (overrides LLM_MODEL in .env).")
+    parser.add_argument(
+        "--max-steps", type=_positive_int, default=DEFAULT_MAX_STEPS,
+        help="Maximum steps >= 1 (default: %(default)s).",
+    )
     parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
     args = parser.parse_args()
 

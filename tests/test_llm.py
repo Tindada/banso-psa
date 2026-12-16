@@ -61,6 +61,10 @@ async def test_llm_client_tool_call_parsing(
                             id="c_list",
                             function=SimpleNamespace(name="click", arguments='["e1"]'),
                         ),
+                        SimpleNamespace(
+                            id="c_valid",
+                            function=SimpleNamespace(name="click", arguments='{"ref":  "e1"}'),
+                        ),
                     ],
                 )
             )
@@ -80,7 +84,11 @@ async def test_llm_client_tool_call_parsing(
 
     client = LLMClient(model="deepseek/deepseek-flash")
     resp = await client.complete(messages=[], tools=[])
-    assert len(resp.tool_calls) == 3
+    assert len(resp.tool_calls) == 4
+    valid = resp.tool_calls[3]
+    assert valid.arguments == {"ref": "e1"}
+    assert valid.raw_arguments == '{"ref":  "e1"}'
+    assert valid.parse_error is None
     assert resp.usage.cached_tokens == 7
 
     # 1. Whitespace-only arguments -> {}

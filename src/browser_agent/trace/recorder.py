@@ -133,8 +133,8 @@ class TraceRun:
             self.error = exc_type.__name__
         elif exc_type is not None:
             self.status = "failed"
-            tb_tail = "".join(traceback.format_exception(exc_type, exc_val, exc_tb)[-3:])
-            self.error = f"{exc_type.__name__}: {exc_val}\n{tb_tail.strip()}"
+            frames = "".join(traceback.format_tb(exc_tb, limit=-2))
+            self.error = f"{exc_type.__name__}: {exc_val}\n{frames}".rstrip()
 
         self.summary = RunSummary(
             run_id=self.run_id,

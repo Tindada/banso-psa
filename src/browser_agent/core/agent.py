@@ -16,16 +16,18 @@ from browser_agent.models import (
 )
 from browser_agent.trace.recorder import TraceRun
 
+DEFAULT_MAX_STEPS = 20
+
 
 class BrowserAgent:
-    """Thin main loop following standard multi-tool-call protocol with state-change circuit breaking."""
+    """Coordinate observation, model calls, and batch execution within a trace run."""
 
     def __init__(
         self,
         browser: BrowserBackend,
         llm: LLMClient,
         context_builder: ContextBuilder | None = None,
-        max_steps: int = 20,
+        max_steps: int = DEFAULT_MAX_STEPS,
         runs_dir: str | Path = "runs",
         on_step: Callable[[StepRecord], None] | None = None,
     ) -> None:

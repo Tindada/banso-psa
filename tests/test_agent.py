@@ -8,7 +8,6 @@ import pytest
 
 from browser_agent import cli
 from browser_agent.config import AgentConfig
-from browser_agent.context.builder import SimpleContextBuilder
 from browser_agent.core.agent import BrowserAgent
 from browser_agent.models import LLMResponse, Observation, RunSummary, StepRecord, ToolCall, ToolResult, UsageStats
 
@@ -24,8 +23,6 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
         url="https://b.example",
         title="Page B",
         snapshot='- heading "Welcome to B" [ref=e10]',
-        raw_length=33,
-        truncated=False,
     )
     browser = FakeBrowser(
         observations=[
@@ -75,7 +72,6 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
     agent = BrowserAgent(
         browser=browser,
         llm=llm,
-        context_builder=SimpleContextBuilder(),
         max_steps=5,
         runs_dir=tmp_path,
         on_step=lambda rec: seen_latencies.append(rec.latency_ms),
@@ -124,7 +120,7 @@ async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -
     summary = await agent.run("Test failure handling")
 
     assert summary.status == "failed"
-    assert summary.error is not None and "API key invalid" in summary.error
+    assert summary.error and summary.error.count("RuntimeError: API key invalid") == 1
     assert summary.steps == 1
 
     run_dir = Path(summary.run_dir)
@@ -319,6 +315,7 @@ async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None
 ])
 async def test_cli_exit_status(status, code, monkeypatch, capsys) -> None:
     args = SimpleNamespace(model="fake", max_steps=1, headless=True, task="test", url=None)
+    monkeypatch.setattr("browser_agent.config.load_dotenv", lambda: None)
     monkeypatch.setattr(cli, "PlaywrightMCPBackend", lambda **kwargs: FakeBrowser([], {}))
 
     async def run(self, task, start_url):

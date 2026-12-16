@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import AsyncExitStack
 from pathlib import Path
-import re
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters, types as mcp_types
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
-from pydantic import ValidationError
 
 from browser_agent.models import Observation, ToolCall, ToolResult
 
@@ -30,33 +29,35 @@ MAX_SNAPSHOT_CHARS = 15_000
 MAX_ERROR_CHARS = 1_500
 DEFAULT_MCP_PACKAGE = "@playwright/mcp@0.0.87"
 
-_URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
-_TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
+_URL_RE = re.compile(r"^- Page URL:(.*)$", re.MULTILINE)
+_TITLE_RE = re.compile(r"^- Page Title:(.*)$", re.MULTILINE)
 _SCROLL_RESULT_RE = re.compile(r"Scrolled\. scrollY=\d+/\d+")
 _SNAPSHOT_FILE_RE = re.compile(r"^- \[Snapshot\]\(([^)]+\.ya?ml)\)$", re.MULTILINE)
 
 
-def _split_sections(raw_text: str) -> list[tuple[str, str]]:
-    """Split @playwright/mcp Markdown output into (heading, body) sections."""
-    sections: list[tuple[str, str]] = []
-    current_heading: str | None = None
-    current_lines: list[str] = []
+def _split_sections(raw_text: str) -> dict[str, str]:
+    """Keep the last section for each normalized MCP heading."""
+    sections: dict[str, str] = {}
+    heading = ""
+    lines: list[str] = []
     in_fence = False
-
     for line in raw_text.splitlines():
         if line.startswith("```"):
             in_fence = not in_fence
         if not in_fence and line.startswith("### "):
-            if current_heading is not None:
-                sections.append((current_heading, "\n".join(current_lines).strip()))
-            current_heading = line[4:].strip()
-            current_lines = []
-            continue
-        if current_heading is not None:
-            current_lines.append(line)
+            if heading:
+                sections[heading] = "\n".join(lines).strip()
+            heading = line[4:].strip().lower()
+            if heading == "page state":
+                heading = "page"
+            elif heading.startswith("snapshot "):
+                heading = "snapshot"
+            lines = []
+        elif heading:
+            lines.append(line)
 
-    if current_heading is not None:
-        sections.append((current_heading, "\n".join(current_lines).strip()))
+    if heading:
+        sections[heading] = "\n".join(lines).strip()
     return sections
 
 
@@ -77,14 +78,8 @@ def _extract_yaml_block(section_body: str) -> str | None:
     return None
 
 
-def _extract_page_meta(raw_text: str) -> tuple[str, str]:
-    """Extract (url, title) from the Page section of @playwright/mcp Markdown output."""
-    page_body = ""
-    for heading, body in _split_sections(raw_text):
-        if heading.lower() in ("page", "page state"):
-            page_body = body
-    if not page_body:
-        return "", ""
+def _extract_page_meta(page_body: str) -> tuple[str, str]:
+    """Read URL and title only from the Page section."""
     url_match = _URL_RE.search(page_body)
     title_match = _TITLE_RE.search(page_body)
     url = url_match.group(1).strip() if url_match else ""
@@ -173,30 +168,16 @@ class PlaywrightMCPBackend(BrowserBackend):
         max_chars: int = MAX_SNAPSHOT_CHARS,
     ) -> Observation:
         """Parse @playwright/mcp Markdown output into a structured Observation."""
-        page_body = ""
-        tabs_body = ""
-        snapshot_section = ""
-
-        for heading, body in _split_sections(raw_text):
-            key = heading.lower()
-            if key in ("page", "page state"):
-                page_body = body
-            elif key == "open tabs":
-                tabs_body = body
-            elif key == "snapshot" or key.startswith("snapshot "):
-                snapshot_section = body
-
-        url_match = _URL_RE.search(page_body) if page_body else None
-        title_match = _TITLE_RE.search(page_body) if page_body else None
-        url = url_match.group(1).strip() if url_match else ""
-        title = title_match.group(1).strip() if title_match else ""
-
-        snapshot_source = snapshot_section or page_body
-        yaml_block = _extract_yaml_block(snapshot_source) if snapshot_source else None
+        sections = _split_sections(raw_text)
+        page_body = sections.get("page", "")
+        url, title = _extract_page_meta(page_body)
+        tabs_body = sections.get("open tabs", "")
+        snapshot_source = sections.get("snapshot") or page_body
+        yaml_block = _extract_yaml_block(snapshot_source)
         if yaml_block is not None:
             snapshot_body = yaml_block
         else:
-            file_match = _SNAPSHOT_FILE_RE.search(snapshot_source) if snapshot_source else None
+            file_match = _SNAPSHOT_FILE_RE.search(snapshot_source)
             snapshot_body = raw_text.strip()
             if file_match:
                 file_content = self._read_snapshot_file(file_match.group(1))
@@ -247,65 +228,44 @@ class PlaywrightMCPBackend(BrowserBackend):
         return self._parse_observation(text)
 
     async def execute(self, call: ToolCall) -> ToolResult:
+        def failure(message: str) -> ToolResult:
+            return ToolResult(tool_call_id=call.id, name=call.name, ok=False, content=message)
+
         try:
             parsed = validate_tool_call(call)
-        except (ValidationError, ValueError) as exc:
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=False,
-                content=f"Invalid tool arguments: {exc}",
-            )
+        except ValueError as exc:
+            return failure(f"Invalid tool arguments: {exc}")
 
         mcp_name, mcp_args = self._translate(parsed)
         try:
             ok, raw_text = await self._call_mcp(mcp_name, mcp_args)
         except TimeoutError:
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=False,
-                content=f"Tool '{mcp_name}' timed out after {self.tool_timeout:.0f}s.",
-            )
+            return failure(f"Tool '{mcp_name}' timed out after {self.tool_timeout:.0f}s.")
         except MCPError as exc:
             if exc.code == mcp_types.CONNECTION_CLOSED:
                 raise
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=False,
-                content=f"MCP error ({exc.code}): {exc.message}",
-            )
+            return failure(f"MCP error ({exc.code}): {exc.message}")
 
         if not ok:
-            error_text = raw_text or f"MCP tool '{mcp_name}' returned an error."
-            if len(error_text) > MAX_ERROR_CHARS:
-                error_text = error_text[:MAX_ERROR_CHARS] + "\n... [Error truncated]"
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=False,
-                content=error_text,
-            )
+            message = raw_text or f"MCP tool '{mcp_name}' returned an error."
+            if len(message) > MAX_ERROR_CHARS:
+                message = message[:MAX_ERROR_CHARS] + "\n... [Error truncated]"
+            return failure(message)
 
-        url, title = _extract_page_meta(raw_text)
+        url, title = _extract_page_meta(_split_sections(raw_text).get("page", ""))
         if url:
             scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
             prefix = scroll_match.group(0) if scroll_match else "OK"
-            summary = f"{prefix} | url={url} | title={title}"
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=True,
-                content=summary,
-                url_after=url,
-            )
+            content = f"{prefix} | url={url} | title={title}"
+        else:
+            content = raw_text[:500] or "OK"
 
         return ToolResult(
             tool_call_id=call.id,
             name=call.name,
             ok=True,
-            content=raw_text[:500] if raw_text else "OK",
+            content=content,
+            url_after=url or None,
         )
 
     @staticmethod
