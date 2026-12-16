@@ -37,54 +37,6 @@ _YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
 _YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
 
 
-def parse_mcp_observation(raw_text: str, max_chars: int = MAX_SNAPSHOT_CHARS) -> Observation:
-    """Parse @playwright/mcp text output into a structured Observation."""
-    url_match = _URL_RE.search(raw_text)
-    title_match = _TITLE_RE.search(raw_text)
-    yaml_match = _YAML_BLOCK_RE.search(raw_text) or _YAML_BLOCK_FALLBACK_RE.search(raw_text)
-
-    url = url_match.group(1).strip() if url_match else ""
-    title = title_match.group(1).strip() if title_match else ""
-    if yaml_match:
-        snapshot_body = yaml_match.group(1).strip()
-    else:
-        file_match = _SNAPSHOT_FILE_RE.search(raw_text)
-        snapshot_body = raw_text.strip()
-        if file_match:
-            snap_path = Path(file_match.group(1).strip())
-            if snap_path.is_file():
-                try:
-                    snapshot_body = snap_path.read_text(encoding="utf-8").strip()
-                except OSError:
-                    pass
-
-    raw_length = len(snapshot_body)
-    truncated = raw_length > max_chars
-    if truncated:
-        snapshot_body = (
-            snapshot_body[:max_chars]
-            + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
-        )
-
-    tabs: list[str] = []
-    tabs_match = _OPEN_TABS_RE.search(raw_text)
-    if tabs_match:
-        tabs = [
-            line.lstrip("- ").strip()
-            for line in tabs_match.group(1).splitlines()
-            if line.strip()
-        ]
-
-    return Observation(
-        url=url,
-        title=title,
-        snapshot=snapshot_body,
-        raw_length=raw_length,
-        truncated=truncated,
-        tabs=tabs,
-    )
-
-
 def _extract_text_content(mcp_result: Any) -> str:
     """Join text blocks from an MCP CallToolResult."""
     parts: list[str] = []
@@ -107,11 +59,12 @@ class PlaywrightMCPBackend(BrowserBackend):
         self.headless = headless
         self.init_timeout = init_timeout
         self.tool_timeout = tool_timeout
+        self._output_dir = Path(".playwright-mcp").resolve()
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
 
     async def __aenter__(self) -> PlaywrightMCPBackend:
-        args = ["-y", DEFAULT_MCP_PACKAGE]
+        args = ["-y", DEFAULT_MCP_PACKAGE, "--output-dir", str(self._output_dir)]
         if self.headless:
             args.append("--headless")
 
@@ -149,6 +102,64 @@ class PlaywrightMCPBackend(BrowserBackend):
         text = _extract_text_content(result)
         return (not bool(result.is_error)), text
 
+    def _read_snapshot_file(self, raw_path: str) -> str | None:
+        """Read a snapshot file only if it resolves inside self._output_dir."""
+        try:
+            candidate = Path(raw_path.strip()).resolve()
+            if not candidate.is_relative_to(self._output_dir) or not candidate.is_file():
+                return None
+            return candidate.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+
+    def _parse_observation(
+        self,
+        raw_text: str,
+        max_chars: int = MAX_SNAPSHOT_CHARS,
+    ) -> Observation:
+        """Parse @playwright/mcp text output into a structured Observation."""
+        url_match = _URL_RE.search(raw_text)
+        title_match = _TITLE_RE.search(raw_text)
+        yaml_match = _YAML_BLOCK_RE.search(raw_text) or _YAML_BLOCK_FALLBACK_RE.search(raw_text)
+
+        url = url_match.group(1).strip() if url_match else ""
+        title = title_match.group(1).strip() if title_match else ""
+        if yaml_match:
+            snapshot_body = yaml_match.group(1).strip()
+        else:
+            file_match = _SNAPSHOT_FILE_RE.search(raw_text)
+            snapshot_body = raw_text.strip()
+            if file_match:
+                file_content = self._read_snapshot_file(file_match.group(1))
+                if file_content is not None:
+                    snapshot_body = file_content
+
+        raw_length = len(snapshot_body)
+        truncated = raw_length > max_chars
+        if truncated:
+            snapshot_body = (
+                snapshot_body[:max_chars]
+                + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
+            )
+
+        tabs: list[str] = []
+        tabs_match = _OPEN_TABS_RE.search(raw_text)
+        if tabs_match:
+            tabs = [
+                line.lstrip("- ").strip()
+                for line in tabs_match.group(1).splitlines()
+                if line.strip()
+            ]
+
+        return Observation(
+            url=url,
+            title=title,
+            snapshot=snapshot_body,
+            raw_length=raw_length,
+            truncated=truncated,
+            tabs=tabs,
+        )
+
     async def observe(self) -> Observation:
         try:
             ok, text = await self._call_mcp("browser_snapshot", {})
@@ -158,7 +169,7 @@ class PlaywrightMCPBackend(BrowserBackend):
             )
         if not ok:
             return Observation(snapshot=f"[Failed to capture snapshot: {text}]")
-        return parse_mcp_observation(text)
+        return self._parse_observation(text)
 
     async def execute(self, call: ToolCall) -> ToolResult:
         try:
@@ -198,7 +209,7 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=raw_text or f"MCP tool '{mcp_name}' returned an error.",
             )
 
-        obs = parse_mcp_observation(raw_text) if _URL_RE.search(raw_text) else None
+        obs = self._parse_observation(raw_text) if _URL_RE.search(raw_text) else None
         if obs is not None:
             scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
             prefix = scroll_match.group(0) if scroll_match else "OK"

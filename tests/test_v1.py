@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from browser_agent.browser.base import BrowserBackend
-from browser_agent.browser.mcp_backend import parse_mcp_observation
+from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
 from browser_agent.browser.tools import get_openai_tools, validate_tool_call
 from browser_agent.config import AgentConfig
 from browser_agent.context.builder import SimpleContextBuilder
@@ -107,7 +107,13 @@ def test_tool_schemas_and_validation() -> None:
         validate_tool_call(ToolCall(id="6", name="nonexistent", arguments={}))
 
 
-def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Path) -> None:
+def test_parse_mcp_observation_with_embedded_fences_and_truncation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    backend = PlaywrightMCPBackend()
+
     raw = (
         "### Page state\n"
         "- Page URL: https://github.com/example/repo\n"
@@ -118,18 +124,20 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Pat
         '- link "Issues" [ref=e2]\n'
         "```\n"
     )
-    obs_full = parse_mcp_observation(raw, max_chars=5000)
+    obs_full = backend._parse_observation(raw, max_chars=5000)
     assert obs_full.url == "https://github.com/example/repo"
     assert obs_full.title == "Example Repo"
     assert '[ref=e2]' in obs_full.snapshot
     assert obs_full.truncated is False
 
-    obs_trunc = parse_mcp_observation(raw, max_chars=20)
+    obs_trunc = backend._parse_observation(raw, max_chars=20)
     assert obs_trunc.truncated is True
     assert "Snapshot truncated" in obs_trunc.snapshot
 
     # File-referenced snapshot (used by @playwright/mcp@0.0.87 for large pages)
-    snap_file = tmp_path / "page.yml"
+    allowed_dir = tmp_path / ".playwright-mcp"
+    allowed_dir.mkdir()
+    snap_file = allowed_dir / "page.yml"
     snap_file.write_text('- link "Top Story" [ref=f1e40]\n', encoding="utf-8")
     raw_ref = (
         "### Open tabs\n"
@@ -141,7 +149,7 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Pat
         "### Snapshot r1\n"
         f"- [Snapshot]({snap_file})\n"
     )
-    obs_file = parse_mcp_observation(raw_ref, max_chars=5000)
+    obs_file = backend._parse_observation(raw_ref, max_chars=5000)
     assert obs_file.url == "https://news.ycombinator.com/"
     assert obs_file.title == "Hacker News"
     assert obs_file.tabs == [
@@ -150,6 +158,19 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(tmp_path: Pat
     ]
     assert "Top Story" in obs_file.snapshot
     assert obs_file.truncated is False
+
+    # Path traversal / outside-directory YAML files and escaping symlinks must be rejected
+    secret_file = tmp_path / "secret.yml"
+    secret_file.write_text("api_key: super-secret\n", encoding="utf-8")
+    raw_outside = f"### Page\n- Page URL: https://evil.example\n### Snapshot\n- [Snapshot]({secret_file})\n"
+    obs_outside = backend._parse_observation(raw_outside)
+    assert "super-secret" not in obs_outside.snapshot
+
+    escape_link = allowed_dir / "escape.yml"
+    escape_link.symlink_to(secret_file)
+    raw_symlink = f"### Page\n- Page URL: https://evil.example\n### Snapshot\n- [Snapshot]({escape_link})\n"
+    obs_symlink = backend._parse_observation(raw_symlink)
+    assert "super-secret" not in obs_symlink.snapshot
 
 
 def test_context_builder_never_emits_consecutive_user_messages() -> None:
