@@ -64,7 +64,6 @@ class BrowserAgent:
                     cached_obs = init_res.observation_after
                 elif not init_res.ok:
                     cached_obs = Observation(
-                        url=start_url,
                         snapshot=f"[Initial navigation to {start_url} failed: {init_res.content}]",
                     )
 

@@ -514,3 +514,56 @@ async def test_llm_client_tool_call_parsing(
     assert summary.steps == 2
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
     assert "Malformed JSON arguments" in tool_msgs[0]["content"]
+
+
+async def test_start_url_failure_does_not_spoof_url_for_circuit_breaker(
+    tmp_path: Path,
+) -> None:
+    browser = FakeBrowser(
+        observations=[],
+        results={
+            "init_goto": ToolResult(
+                tool_call_id="init_goto",
+                name="goto",
+                ok=False,
+                content="Navigation timeout",
+            ),
+            "c1": ToolResult(
+                tool_call_id="c1",
+                name="goto",
+                ok=True,
+                content="OK | url=https://target.example | title=Target",
+                observation_after=Observation(
+                    url="https://target.example",
+                    title="Target",
+                    snapshot='- link "Go" [ref=e1]',
+                ),
+            ),
+        },
+    )
+    llm = FakeLLM(
+        responses=[
+            LLMResponse(
+                content="Retry navigation and click.",
+                tool_calls=[
+                    ToolCall(id="c1", name="goto", arguments={"url": "https://target.example"}),
+                    ToolCall(id="c2", name="click", arguments={"ref": "e1"}),
+                ],
+            ),
+            LLMResponse(
+                content="Done.",
+                tool_calls=[
+                    ToolCall(id="c3", name="done", arguments={"answer": "OK", "success": True})
+                ],
+            ),
+        ]
+    )
+
+    agent = BrowserAgent(browser=browser, llm=llm, max_steps=3, runs_dir=tmp_path)
+    summary = await agent.run("Open target", start_url="https://target.example")
+
+    assert summary.success is True
+    # c2 must be skipped because navigating from "" to https://target.example trips the circuit breaker
+    assert browser.executed == ["init_goto", "c1"]
+    assert "URL: (blank)" in llm.seen_messages[0][1]["content"]
+    assert "Initial navigation to https://target.example failed" in llm.seen_messages[0][1]["content"]
