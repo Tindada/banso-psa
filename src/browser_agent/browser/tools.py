@@ -96,6 +96,8 @@ TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
     "done": ("Finish the task and return the final answer to the user.", DoneArgs),
 }
 
+CONTEXT_SWITCH_TOOLS: frozenset[str] = frozenset({"goto", "go_back", "switch_tab"})
+
 
 def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Remove redundant Pydantic title metadata to keep tool schemas compact and cache-friendly."""

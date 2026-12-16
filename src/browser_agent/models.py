@@ -16,7 +16,7 @@ class Observation(BaseModel):
 
 
 class ToolCall(BaseModel):
-    id: str
+    id: str = Field(min_length=1)
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     raw_arguments: str = ""
@@ -28,7 +28,7 @@ class ToolResult(BaseModel):
     name: str
     ok: bool
     content: str
-    observation_after: Observation | None = None
+    url_after: str | None = None
     skipped: bool = False
 
 

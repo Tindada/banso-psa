@@ -247,7 +247,8 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
                 url="https://a.example",
                 title="Page A",
                 snapshot='- link "Go B" [ref=e1]\n- button "Other" [ref=e2]',
-            )
+            ),
+            obs_b,
         ],
         results={
             "call_1": ToolResult(
@@ -255,7 +256,7 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
                 name="click",
                 ok=True,
                 content="OK | url=https://b.example | title=Page B",
-                observation_after=obs_b,
+                url_after="https://b.example",
             ),
             # call_2 should NOT be executed because call_1 navigated to a new URL
             "call_2": ToolResult(
@@ -322,14 +323,14 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
     assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2"]
     assert "Skipped:" in tool_msgs[1]["content"]
 
-    # Verify trace files persisted on disk (full observation kept, bloated observation_after stripped)
+    # Verify trace files persisted on disk (full observation kept, lightweight url_after recorded)
     run_dir = Path(summary.run_dir)
     lines = (run_dir / "trajectory.jsonl").read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 2
     step1_logged = json.loads(lines[0])
     assert step1_logged["observation"]["url"] == "https://a.example"
     assert '[ref=e1]' in step1_logged["observation"]["snapshot"]
-    assert step1_logged["tool_results"][0]["observation_after"] is None
+    assert step1_logged["tool_results"][0]["url_after"] == "https://b.example"
     saved_summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert saved_summary["status"] == "completed"
 
@@ -425,22 +426,26 @@ async def test_llm_client_tool_call_parsing(
                     reasoning_content=None,
                     tool_calls=[
                         SimpleNamespace(
-                            id="",
+                            id="c_blank",
                             function=SimpleNamespace(name="go_back", arguments="   \n"),
                         ),
                         SimpleNamespace(
-                            id=None,
+                            id="c_bad",
                             function=SimpleNamespace(name="goto", arguments='{"url": "https://a.com'),
                         ),
                         SimpleNamespace(
-                            id="call_list",
+                            id="c_list",
                             function=SimpleNamespace(name="click", arguments='["e1"]'),
                         ),
                     ],
                 )
             )
         ],
-        usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+        usage=SimpleNamespace(
+            prompt_tokens=10,
+            completion_tokens=5,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=7),
+        ),
     )
 
     async def fake_acompletion(**_: Any) -> Any:
@@ -452,10 +457,11 @@ async def test_llm_client_tool_call_parsing(
     client = LLMClient(model="deepseek/deepseek-flash")
     resp = await client.complete(messages=[], tools=[])
     assert len(resp.tool_calls) == 3
+    assert resp.usage.cached_tokens == 7
 
-    # 1. Whitespace-only arguments -> {} and empty id -> fallback call_0
+    # 1. Whitespace-only arguments -> {}
     tc0 = resp.tool_calls[0]
-    assert tc0.id == "call_0"
+    assert tc0.id == "c_blank"
     assert tc0.arguments == {}
     assert tc0.raw_arguments == "{}"
     assert tc0.parse_error is None
@@ -463,7 +469,7 @@ async def test_llm_client_tool_call_parsing(
 
     # 2. Malformed JSON -> explicit parse_error, safe raw_arguments="{}"
     tc1 = resp.tool_calls[1]
-    assert tc1.id == "call_1"
+    assert tc1.id == "c_bad"
     assert tc1.arguments == {}
     assert tc1.raw_arguments == "{}"
     assert tc1.parse_error is not None
@@ -473,13 +479,38 @@ async def test_llm_client_tool_call_parsing(
 
     # 3. Non-dict JSON -> explicit parse_error
     tc2 = resp.tool_calls[2]
-    assert tc2.id == "call_list"
+    assert tc2.id == "c_list"
     assert tc2.arguments == {}
     assert tc2.raw_arguments == "{}"
     assert tc2.parse_error is not None
     assert "JSON object" in tc2.parse_error
     with pytest.raises(ValueError, match="JSON object"):
         validate_tool_call(tc2)
+
+    # 4. Missing tool_call id rejected by ToolCall Pydantic validation
+    fake_raw_no_id = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content=None,
+                    tool_calls=[
+                        SimpleNamespace(
+                            id="",
+                            function=SimpleNamespace(name="go_back", arguments="{}"),
+                        )
+                    ],
+                )
+            )
+        ],
+        usage=None,
+    )
+
+    async def fake_acompletion_no_id(**_: Any) -> Any:
+        return fake_raw_no_id
+
+    monkeypatch.setattr("browser_agent.llm.client.litellm.acompletion", fake_acompletion_no_id)
+    with pytest.raises(ValidationError):
+        await client.complete(messages=[], tools=[])
 
     # 4. BrowserAgent done branch surfaces parse_error cleanly instead of extra_forbidden
     browser = FakeBrowser(
@@ -533,11 +564,7 @@ async def test_start_url_failure_does_not_spoof_url_for_circuit_breaker(
                 name="goto",
                 ok=True,
                 content="OK | url=https://target.example | title=Target",
-                observation_after=Observation(
-                    url="https://target.example",
-                    title="Target",
-                    snapshot='- link "Go" [ref=e1]',
-                ),
+                url_after="https://target.example",
             ),
         },
     )
@@ -584,3 +611,44 @@ async def test_mcp_backend_execute_truncates_long_error(
     assert res.ok is False
     assert "Error truncated" in res.content
     assert len(res.content) < 2000
+
+
+async def test_context_switch_tools_always_trip_circuit_breaker(tmp_path: Path) -> None:
+    same_url = "https://same.example"
+    browser = FakeBrowser(
+        observations=[Observation(url=same_url, title="Tab 0", snapshot='- link "A" [ref=e1]')],
+        results={
+            "c1": ToolResult(
+                tool_call_id="c1",
+                name="switch_tab",
+                ok=True,
+                content=f"OK | url={same_url} | title=Tab 1",
+                url_after=same_url,
+            ),
+        },
+    )
+    llm = FakeLLM(
+        responses=[
+            LLMResponse(
+                content="Switch tab and click.",
+                tool_calls=[
+                    ToolCall(id="c1", name="switch_tab", arguments={"tab_index": 1}),
+                    ToolCall(id="c2", name="click", arguments={"ref": "e1"}),
+                ],
+            ),
+            LLMResponse(
+                content="Done.",
+                tool_calls=[
+                    ToolCall(id="c3", name="done", arguments={"answer": "OK", "success": True})
+                ],
+            ),
+        ]
+    )
+
+    agent = BrowserAgent(browser=browser, llm=llm, max_steps=3, runs_dir=tmp_path)
+    summary = await agent.run("Switch to second tab")
+
+    assert summary.success is True
+    assert browser.executed == ["c1"]
+    tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
+    assert "Skipped:" in tool_msgs[1]["content"]

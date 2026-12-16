@@ -39,10 +39,7 @@ class StepSpan:
         self.run.total_cost_usd += response.usage.cost_usd
 
     def record_tool_results(self, results: list[ToolResult]) -> None:
-        # Exclude full observation_after from trajectory JSONL to keep logs compact
-        self.record.tool_results = [
-            r.model_copy(update={"observation_after": None}) for r in results
-        ]
+        self.record.tool_results = list(results)
 
     async def __aenter__(self) -> StepSpan:
         self._start = time.perf_counter()

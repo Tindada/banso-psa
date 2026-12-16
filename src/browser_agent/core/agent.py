@@ -7,7 +7,7 @@ from typing import Callable
 from pydantic import ValidationError
 
 from browser_agent.browser.base import BrowserBackend
-from browser_agent.browser.tools import DoneArgs, get_openai_tools
+from browser_agent.browser.tools import CONTEXT_SWITCH_TOOLS, DoneArgs, get_openai_tools
 from browser_agent.context.builder import ContextBuilder, SimpleContextBuilder
 from browser_agent.llm.client import LLMClient
 from browser_agent.models import (
@@ -44,7 +44,7 @@ class BrowserAgent:
 
     async def run(self, task: str, start_url: str | None = None) -> RunSummary:
         history: list[StepRecord] = []
-        cached_obs: Observation | None = None
+        init_error_obs: Observation | None = None
 
         async with TraceRun(
             task=task,
@@ -60,18 +60,19 @@ class BrowserAgent:
                         arguments={"url": start_url},
                     )
                 )
-                if init_res.ok and init_res.observation_after is not None:
-                    cached_obs = init_res.observation_after
-                elif not init_res.ok:
-                    cached_obs = Observation(
+                if not init_res.ok:
+                    init_error_obs = Observation(
                         snapshot=f"[Initial navigation to {start_url} failed: {init_res.content}]",
                     )
 
             done_called = False
             for step_idx in range(1, self.max_steps + 1):
                 async with trace_run.step(step_idx) as step:
-                    obs = cached_obs if cached_obs is not None else await self.browser.observe()
-                    cached_obs = None
+                    if init_error_obs is not None:
+                        obs = init_error_obs
+                        init_error_obs = None
+                    else:
+                        obs = await self.browser.observe()
                     step.record_observation(obs)
 
                     messages = self.context_builder.build(task, history, obs)
@@ -147,15 +148,16 @@ class BrowserAgent:
 
                             if not res.ok:
                                 aborted_reason = "previous action failed"
-                                cached_obs = None
-                            else:
-                                obs_after = res.observation_after
-                                cached_obs = obs_after
-                                if obs_after is not None and obs_after.url and obs_after.url != current_url:
-                                    aborted_reason = (
-                                        f"page navigated from {current_url or '(blank)'} to {obs_after.url}; "
-                                        "observe updated page before further actions"
-                                    )
+                            elif tc.name in CONTEXT_SWITCH_TOOLS:
+                                aborted_reason = (
+                                    f"'{tc.name}' changed page context; "
+                                    "observe updated page before further actions"
+                                )
+                            elif res.url_after and res.url_after != current_url:
+                                aborted_reason = (
+                                    f"page navigated from {current_url or '(blank)'} to {res.url_after}; "
+                                    "observe updated page before further actions"
+                                )
 
                         step.record_tool_results(results)
                         history.append(step.record)

@@ -57,7 +57,7 @@ class LLMClient:
         reasoning_content = getattr(choice, "reasoning_content", None)
 
         tool_calls: list[ToolCall] = []
-        for idx, tc in enumerate(getattr(choice, "tool_calls", None) or []):
+        for tc in getattr(choice, "tool_calls", None) or []:
             raw_args = (getattr(tc.function, "arguments", "") or "").strip() or "{}"
             safe_raw_args = "{}"
             parse_error: str | None = None
@@ -75,10 +75,9 @@ class LLMClient:
                 parsed_args = {}
                 parse_error = f"Malformed JSON arguments: {exc} (raw={raw_args[:200]!r})"
 
-            call_id = (getattr(tc, "id", None) or "").strip() or f"call_{idx}"
             tool_calls.append(
                 ToolCall(
-                    id=call_id,
+                    id=tc.id,
                     name=tc.function.name,
                     arguments=parsed_args,
                     raw_arguments=safe_raw_args,

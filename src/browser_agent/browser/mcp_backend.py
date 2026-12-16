@@ -75,6 +75,21 @@ def _extract_yaml_block(section_body: str) -> str | None:
     return None
 
 
+def _extract_page_meta(raw_text: str) -> tuple[str, str]:
+    """Extract (url, title) from the Page section of @playwright/mcp Markdown output."""
+    page_body = ""
+    for heading, body in _split_sections(raw_text):
+        if heading.lower() in ("page", "page state"):
+            page_body = body
+    if not page_body:
+        return "", ""
+    url_match = _URL_RE.search(page_body)
+    title_match = _TITLE_RE.search(page_body)
+    url = url_match.group(1).strip() if url_match else ""
+    title = title_match.group(1).strip() if title_match else ""
+    return url, title
+
+
 def _extract_text_content(mcp_result: Any) -> str:
     """Join text blocks from an MCP CallToolResult."""
     parts: list[str] = []
@@ -253,18 +268,17 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=error_text,
             )
 
-        parsed_obs = self._parse_observation(raw_text)
-        obs = parsed_obs if parsed_obs.url else None
-        if obs is not None:
+        url, title = _extract_page_meta(raw_text)
+        if url:
             scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
             prefix = scroll_match.group(0) if scroll_match else "OK"
-            summary = f"{prefix} | url={obs.url} | title={obs.title}"
+            summary = f"{prefix} | url={url} | title={title}"
             return ToolResult(
                 tool_call_id=call.id,
                 name=call.name,
                 ok=True,
                 content=summary,
-                observation_after=obs,
+                url_after=url,
             )
 
         return ToolResult(
