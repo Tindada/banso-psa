@@ -32,9 +32,47 @@ _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^- Page Title:\s*(.+)$", re.MULTILINE)
 _SCROLL_RESULT_RE = re.compile(r"Scrolled\. scrollY=\d+/\d+")
 _SNAPSHOT_FILE_RE = re.compile(r"^- \[Snapshot\]\(([^)]+\.ya?ml)\)$", re.MULTILINE)
-_OPEN_TABS_RE = re.compile(r"### Open tabs\s*\n((?:- \d+:.*\n?)+)")
-_YAML_BLOCK_RE = re.compile(r"```yaml\s*\n(.*)\n```(?:\s*$|\n)", re.DOTALL)
-_YAML_BLOCK_FALLBACK_RE = re.compile(r"```yaml\s*\n(.*)```", re.DOTALL)
+
+
+def _split_sections(raw_text: str) -> list[tuple[str, str]]:
+    """Split @playwright/mcp Markdown output into (heading, body) sections."""
+    sections: list[tuple[str, str]] = []
+    current_heading: str | None = None
+    current_lines: list[str] = []
+    in_fence = False
+
+    for line in raw_text.splitlines():
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("### "):
+            if current_heading is not None:
+                sections.append((current_heading, "\n".join(current_lines).strip()))
+            current_heading = line[4:].strip()
+            current_lines = []
+            continue
+        if current_heading is not None:
+            current_lines.append(line)
+
+    if current_heading is not None:
+        sections.append((current_heading, "\n".join(current_lines).strip()))
+    return sections
+
+
+def _extract_yaml_block(section_body: str) -> str | None:
+    """Extract a ```yaml ... ``` fenced block from a single section."""
+    lines = section_body.splitlines()
+    start_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip() == "```yaml":
+            start_idx = idx + 1
+            break
+    if start_idx is None:
+        return None
+
+    for idx in range(len(lines) - 1, start_idx - 1, -1):
+        if lines[idx].strip() == "```":
+            return "\n".join(lines[start_idx:idx]).strip()
+    return None
 
 
 def _extract_text_content(mcp_result: Any) -> str:
@@ -117,17 +155,31 @@ class PlaywrightMCPBackend(BrowserBackend):
         raw_text: str,
         max_chars: int = MAX_SNAPSHOT_CHARS,
     ) -> Observation:
-        """Parse @playwright/mcp text output into a structured Observation."""
-        url_match = _URL_RE.search(raw_text)
-        title_match = _TITLE_RE.search(raw_text)
-        yaml_match = _YAML_BLOCK_RE.search(raw_text) or _YAML_BLOCK_FALLBACK_RE.search(raw_text)
+        """Parse @playwright/mcp Markdown output into a structured Observation."""
+        page_body = ""
+        tabs_body = ""
+        snapshot_section = ""
 
+        for heading, body in _split_sections(raw_text):
+            key = heading.lower()
+            if key in ("page", "page state"):
+                page_body = body
+            elif key == "open tabs":
+                tabs_body = body
+            elif key == "snapshot" or key.startswith("snapshot "):
+                snapshot_section = body
+
+        url_match = _URL_RE.search(page_body) if page_body else None
+        title_match = _TITLE_RE.search(page_body) if page_body else None
         url = url_match.group(1).strip() if url_match else ""
         title = title_match.group(1).strip() if title_match else ""
-        if yaml_match:
-            snapshot_body = yaml_match.group(1).strip()
+
+        snapshot_source = snapshot_section or page_body
+        yaml_block = _extract_yaml_block(snapshot_source) if snapshot_source else None
+        if yaml_block is not None:
+            snapshot_body = yaml_block
         else:
-            file_match = _SNAPSHOT_FILE_RE.search(raw_text)
+            file_match = _SNAPSHOT_FILE_RE.search(snapshot_source) if snapshot_source else None
             snapshot_body = raw_text.strip()
             if file_match:
                 file_content = self._read_snapshot_file(file_match.group(1))
@@ -142,14 +194,11 @@ class PlaywrightMCPBackend(BrowserBackend):
                 + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
             )
 
-        tabs: list[str] = []
-        tabs_match = _OPEN_TABS_RE.search(raw_text)
-        if tabs_match:
-            tabs = [
-                line.lstrip("- ").strip()
-                for line in tabs_match.group(1).splitlines()
-                if line.strip()
-            ]
+        tabs = [
+            line[2:].strip()
+            for line in tabs_body.splitlines()
+            if line.startswith("- ") and line[2:].strip()
+        ]
 
         return Observation(
             url=url,
@@ -209,7 +258,8 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=raw_text or f"MCP tool '{mcp_name}' returned an error.",
             )
 
-        obs = self._parse_observation(raw_text) if _URL_RE.search(raw_text) else None
+        parsed_obs = self._parse_observation(raw_text)
+        obs = parsed_obs if parsed_obs.url else None
         if obs is not None:
             scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
             prefix = scroll_match.group(0) if scroll_match else "OK"

@@ -172,6 +172,38 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     obs_symlink = backend._parse_observation(raw_symlink)
     assert "super-secret" not in obs_symlink.snapshot
 
+    # Subsequent fenced code blocks in later sections must not be swallowed into snapshot,
+    # and Result section text must not spoof Page URL / Title / Snapshot.
+    raw_multi_section = (
+        "### Result\n"
+        "- Page URL: https://spoofed.example\n"
+        "- Page Title: Spoofed\n"
+        f"- [Snapshot]({snap_file})\n"
+        "### Page\n"
+        "- Page URL: https://real.example\n"
+        "- Page Title: Real Page\n"
+        "### Snapshot\n"
+        "```yaml\n"
+        '- button "Submit" [ref=e9]\n'
+        "```\n"
+        "### Ran Playwright code\n"
+        "```js\n"
+        "await page.click('button');\n"
+        "```\n"
+    )
+    obs_multi = backend._parse_observation(raw_multi_section)
+    assert obs_multi.url == "https://real.example"
+    assert obs_multi.title == "Real Page"
+    assert obs_multi.snapshot == '- button "Submit" [ref=e9]'
+    assert "Ran Playwright code" not in obs_multi.snapshot
+    assert "page.click" not in obs_multi.snapshot
+
+    # Result-only output with spoofed Page URL must not yield a parsed URL
+    obs_result_only = backend._parse_observation(
+        "### Result\n- Page URL: https://spoofed.example\n"
+    )
+    assert obs_result_only.url == ""
+
 
 def test_context_builder_never_emits_consecutive_user_messages() -> None:
     builder = SimpleContextBuilder()
