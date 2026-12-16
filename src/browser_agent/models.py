@@ -70,7 +70,6 @@ class RunSummary(BaseModel):
     task: str
     model: str
     status: RunStatus
-    success: bool = False
     final_answer: str | None = None
     error: str | None = None
     steps: int = 0

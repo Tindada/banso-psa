@@ -50,7 +50,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         summary = await agent.run(task=args.task, start_url=args.url)
 
     print("\n" + "=" * 60)
-    print(f"Status : {summary.status} (success={summary.success})")
+    print(f"Status : {summary.status}")
     if summary.final_answer:
         print(f"Answer : {summary.final_answer}")
     if summary.error:
@@ -61,7 +61,9 @@ async def _run_cli(args: argparse.Namespace) -> int:
     )
     print(f"Trace  : {summary.run_dir}")
     print("=" * 60)
-    return 0 if summary.success else 1
+    if summary.status == "interrupted":
+        return 130
+    return 0 if summary.status == "completed" else 1
 
 
 def _positive_int(value: str) -> int:

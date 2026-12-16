@@ -33,10 +33,6 @@ class StepSpan:
         self.record.reasoning_content = response.reasoning_content
         self.record.tool_calls = list(response.tool_calls)
         self.record.usage = response.usage
-        self.run.total_prompt_tokens += response.usage.prompt_tokens
-        self.run.total_completion_tokens += response.usage.completion_tokens
-        self.run.total_cached_tokens += response.usage.cached_tokens
-        self.run.total_cost_usd += response.usage.cost_usd
 
     def record_tool_results(self, results: list[ToolResult]) -> None:
         self.record.tool_results = list(results)
@@ -52,7 +48,6 @@ class StepSpan:
 
         # Write synchronously so CancelledError / Ctrl+C cannot abort trace persistence
         self.run._append_step(self.record)
-        self.run.steps_count += 1
         # Never swallow exceptions inside a step; let TraceRun handle top-level fallback
         return False
 
@@ -76,31 +71,46 @@ class TraceRun:
         self.swallow_errors = swallow_errors
 
         self.status: RunStatus = "failed"
-        self.success: bool = False
         self.final_answer: str | None = None
         self.error: str | None = None
-        self.steps_count: int = 0
-        self.total_prompt_tokens: int = 0
-        self.total_completion_tokens: int = 0
-        self.total_cached_tokens: int = 0
-        self.total_cost_usd: float = 0.0
+        self.history: list[StepRecord] = []
         self.summary: RunSummary | None = None
         self._start: float = 0.0
 
     def step(self, step_idx: int) -> StepSpan:
         return StepSpan(self, step_idx)
 
-    def mark_done(self, answer: str, success: bool = True) -> None:
+    @property
+    def steps_count(self) -> int:
+        return len(self.history)
+
+    @property
+    def total_prompt_tokens(self) -> int:
+        return sum(step.usage.prompt_tokens for step in self.history)
+
+    @property
+    def total_completion_tokens(self) -> int:
+        return sum(step.usage.completion_tokens for step in self.history)
+
+    @property
+    def total_cached_tokens(self) -> int:
+        return sum(step.usage.cached_tokens for step in self.history)
+
+    @property
+    def total_cost_usd(self) -> float:
+        return sum((step.usage.cost_usd for step in self.history), 0.0)
+
+    def mark_done(self, answer: str) -> None:
         self.status = "completed"
-        self.success = success
         self.final_answer = answer
+        self.error = None
 
     def mark_max_steps(self) -> None:
         self.status = "max_steps"
-        self.success = False
         self.error = "Reached max_steps without calling done"
 
     def _append_step(self, record: StepRecord) -> None:
+        self.history.append(record)
         trajectory_path = self.run_dir / "trajectory.jsonl"
         with trajectory_path.open("a", encoding="utf-8") as f:
             f.write(record.model_dump_json() + "\n")
@@ -118,16 +128,11 @@ class TraceRun:
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> bool:
-        if exc_type is None:
-            if self.status not in ("completed", "max_steps"):
-                self.status = "completed"
-        elif issubclass(exc_type, (asyncio.CancelledError, KeyboardInterrupt)):
+        if isinstance(exc_val, (asyncio.CancelledError, KeyboardInterrupt)):
             self.status = "interrupted"
-            self.success = False
             self.error = exc_type.__name__
-        else:
+        elif exc_type is not None:
             self.status = "failed"
-            self.success = False
             tb_tail = "".join(traceback.format_exception(exc_type, exc_val, exc_tb)[-3:])
             self.error = f"{exc_type.__name__}: {exc_val}\n{tb_tail.strip()}"
 
@@ -136,7 +141,6 @@ class TraceRun:
             task=self.task,
             model=self.model,
             status=self.status,
-            success=self.success,
             final_answer=self.final_answer,
             error=self.error,
             steps=self.steps_count,

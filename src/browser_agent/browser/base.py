@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 from browser_agent.models import Observation, ToolCall, ToolResult
 
@@ -17,11 +18,16 @@ class BrowserBackend(ABC):
         ...
 
     @abstractmethod
+    def tools(self) -> list[dict[str, Any]]:
+        """Return the browser's model-facing tool schemas."""
+        ...
+
+    @abstractmethod
     async def observe(self) -> Observation:
         """Capture the current page state (URL, title, accessibility snapshot)."""
         ...
 
     @abstractmethod
     async def execute(self, call: ToolCall) -> ToolResult:
-        """Execute a single validated tool call and return a recoverable ToolResult."""
+        """Validate and execute one call. Raise only for fatal errors."""
         ...

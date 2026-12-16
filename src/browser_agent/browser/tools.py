@@ -75,16 +75,6 @@ class SwitchTabArgs(ToolArgs):
     )
 
 
-class DoneArgs(ToolArgs):
-    answer: str = Field(
-        description="Final answer or summary of the completed task (or explanation if impossible)."
-    )
-    success: bool = Field(
-        default=True,
-        description="Whether the task was successfully completed.",
-    )
-
-
 TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
     "goto": ("Navigate the current browser tab to a URL.", GotoArgs),
     "click": ("Click an interactive element identified by its ref ID.", ClickArgs),
@@ -93,10 +83,7 @@ TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
     "scroll": ("Scroll the current page up or down.", ScrollArgs),
     "go_back": ("Navigate back to the previous page in browser history.", GoBackArgs),
     "switch_tab": ("Switch to another open browser tab by its 0-based index.", SwitchTabArgs),
-    "done": ("Finish the task and return the final answer to the user.", DoneArgs),
 }
-
-CONTEXT_SWITCH_TOOLS: frozenset[str] = frozenset({"goto", "go_back", "switch_tab"})
 
 
 def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -110,22 +97,19 @@ def _clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def tool_schema(name: str, description: str, model: type[BaseModel]) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": _clean_schema(model.model_json_schema()),
+        },
+    }
+
+
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return fixed OpenAI-format tool definitions derived from Pydantic models."""
-    tools: list[dict[str, Any]] = []
-    for name, (description, model_cls) in TOOL_SPECS.items():
-        params = _clean_schema(model_cls.model_json_schema())
-        tools.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "description": description,
-                    "parameters": params,
-                },
-            }
-        )
-    return tools
+    return [tool_schema(name, desc, model) for name, (desc, model) in TOOL_SPECS.items()]
 
 
 def validate_tool_call(call: ToolCall) -> BaseModel:

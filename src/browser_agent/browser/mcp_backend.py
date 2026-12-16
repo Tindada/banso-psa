@@ -22,6 +22,7 @@ from .tools import (
     ScrollArgs,
     SwitchTabArgs,
     TypeArgs,
+    get_openai_tools,
     validate_tool_call,
 )
 
@@ -224,6 +225,9 @@ class PlaywrightMCPBackend(BrowserBackend):
             truncated=truncated,
             tabs=tabs,
         )
+
+    def tools(self) -> list[dict[str, Any]]:
+        return get_openai_tools()
 
     async def observe(self) -> Observation:
         try:

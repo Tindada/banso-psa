@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,16 +11,20 @@ from mcp import types as mcp_types
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
+from browser_agent import cli
 from browser_agent.browser.base import BrowserBackend
 from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
 from browser_agent.browser.tools import get_openai_tools, validate_tool_call
 from browser_agent.config import AgentConfig
 from browser_agent.context.builder import SimpleContextBuilder
 from browser_agent.core.agent import BrowserAgent
+from browser_agent.core.executor import execute_batch, get_tools
+from browser_agent.trace import TraceRun
 from browser_agent.llm.client import LLMClient
 from browser_agent.models import (
     LLMResponse,
     Observation,
+    RunSummary,
     StepRecord,
     ToolCall,
     ToolResult,
@@ -38,6 +43,9 @@ class FakeBrowser(BrowserBackend):
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         return None
+
+    def tools(self) -> list[dict[str, Any]]:
+        return get_openai_tools()
 
     async def observe(self) -> Observation:
         if self._observations:
@@ -68,7 +76,11 @@ class FakeLLM(LLMClient):
 
 
 def test_tool_schemas_and_validation() -> None:
-    tools = get_openai_tools()
+    browser = PlaywrightMCPBackend()
+    tools = get_tools(browser)
+    assert browser.tools() == tools[:-1]
+    params = tools[-1]["function"]["parameters"]
+    assert list(params["properties"]) == params["required"] == ["answer"]
     names = [t["function"]["name"] for t in tools]
     assert names == [
         "goto",
@@ -286,7 +298,7 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
                     ToolCall(
                         id="call_3",
                         name="done",
-                        arguments={"answer": "Reached Page B", "success": True},
+                        arguments={"answer": "Reached Page B"},
                     )
                 ],
                 usage=UsageStats(prompt_tokens=120, completion_tokens=15, cached_tokens=90, cost_usd=0.001),
@@ -306,7 +318,6 @@ async def test_multi_tool_url_change_circuit_breaker_and_on_step_latency(tmp_pat
     summary = await agent.run("Go to Page B")
 
     assert summary.status == "completed"
-    assert summary.success is True
     assert summary.final_answer == "Reached Page B"
     assert summary.steps == 2
     assert summary.total_prompt_tokens == 220
@@ -348,7 +359,6 @@ async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -
     summary = await agent.run("Test failure handling")
 
     assert summary.status == "failed"
-    assert summary.success is False
     assert summary.error is not None and "API key invalid" in summary.error
     assert summary.steps == 1
 
@@ -369,7 +379,7 @@ async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> No
             LLMResponse(
                 content="All done.",
                 tool_calls=[
-                    ToolCall(id="c1", name="done", arguments={"answer": "OK", "success": True})
+                    ToolCall(id="c1", name="done", arguments={"answer": "OK"})
                 ],
             )
         ]
@@ -390,7 +400,6 @@ async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> No
     )
     summary = await agent.run("Test callback isolation")
     assert summary.status == "completed"
-    assert summary.success is True
     assert summary.final_answer == "OK"
 
 
@@ -536,14 +545,14 @@ async def test_llm_client_tool_call_parsing(
             LLMResponse(
                 content="Fixed done",
                 tool_calls=[
-                    ToolCall(id="c_ok", name="done", arguments={"answer": "OK", "success": True})
+                    ToolCall(id="c_ok", name="done", arguments={"answer": "OK"})
                 ],
             ),
         ]
     )
     agent = BrowserAgent(browser=browser, llm=llm, max_steps=3, runs_dir=tmp_path)
     summary = await agent.run("Test done parse error recovery")
-    assert summary.success is True
+    assert summary.status == "completed"
     assert summary.steps == 2
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
     assert "Malformed JSON arguments" in tool_msgs[0]["content"]
@@ -582,7 +591,7 @@ async def test_start_url_failure_does_not_spoof_url_for_circuit_breaker(
             LLMResponse(
                 content="Done.",
                 tool_calls=[
-                    ToolCall(id="c3", name="done", arguments={"answer": "OK", "success": True})
+                    ToolCall(id="c3", name="done", arguments={"answer": "OK"})
                 ],
             ),
         ]
@@ -591,7 +600,7 @@ async def test_start_url_failure_does_not_spoof_url_for_circuit_breaker(
     agent = BrowserAgent(browser=browser, llm=llm, max_steps=3, runs_dir=tmp_path)
     summary = await agent.run("Open target", start_url="https://target.example")
 
-    assert summary.success is True
+    assert summary.status == "completed"
     # c2 must be skipped because navigating from "" to https://target.example trips the circuit breaker
     assert browser.executed == ["init_goto", "c1"]
     assert "URL: (blank)" in llm.seen_messages[0][1]["content"]
@@ -641,7 +650,7 @@ async def test_context_switch_tools_always_trip_circuit_breaker(tmp_path: Path) 
             LLMResponse(
                 content="Done.",
                 tool_calls=[
-                    ToolCall(id="c3", name="done", arguments={"answer": "OK", "success": True})
+                    ToolCall(id="c3", name="done", arguments={"answer": "OK"})
                 ],
             ),
         ]
@@ -650,7 +659,7 @@ async def test_context_switch_tools_always_trip_circuit_breaker(tmp_path: Path) 
     agent = BrowserAgent(browser=browser, llm=llm, max_steps=3, runs_dir=tmp_path)
     summary = await agent.run("Switch to second tab")
 
-    assert summary.success is True
+    assert summary.status == "completed"
     assert browser.executed == ["c1"]
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
     assert "Skipped:" in tool_msgs[1]["content"]
@@ -702,3 +711,195 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
     res_err = await backend.execute(click_call)
     assert res_err.ok is False
     assert "Invalid params" in res_err.content
+
+
+def test_duplicate_tool_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    browser = FakeBrowser([], {})
+    tools = get_tools(browser)
+    for duplicate in (tools[0], tools[-1]):
+        monkeypatch.setattr(browser, "tools", lambda: [*tools[:-1], duplicate])
+        with pytest.raises(ValueError, match="Duplicate"):
+            get_tools(browser)
+
+
+async def test_empty_batch_and_browser_rejects_done() -> None:
+    browser = PlaywrightMCPBackend()
+    batch = await execute_batch(browser, [], current_url="")
+    assert (batch.status, batch.results, batch.error) == ("continue", [], None)
+    result = await browser.execute(ToolCall(id="d", name="done", arguments={"answer": "x"}))
+    assert not result.ok and "Unknown tool" in result.content
+
+
+@pytest.mark.parametrize("name", ["click", "press_key", "scroll", "go_back", "goto", "switch_tab", "new"])
+async def test_observe_before_done_even_on_same_url(name: str) -> None:
+    browser = FakeBrowser([], {
+        "a": ToolResult(tool_call_id="a", name=name, ok=True, content="OK", url_after="same"),
+    })
+    calls = [ToolCall(id="a", name=name), ToolCall(id="b", name="done", arguments={"answer": "x"})]
+    batch = await execute_batch(browser, calls, current_url="same")
+    assert batch.status == "continue" and batch.error is None
+    assert [r.tool_call_id for r in batch.results] == ["a", "b"]
+    assert batch.results[1].skipped and not batch.results[1].ok
+
+
+def form_calls() -> list[ToolCall]:
+    return [
+        ToolCall(id="a", name="type", arguments={"ref": "e1", "text": "hello"}),
+        ToolCall(id="b", name="type", arguments={"ref": "e2", "text": "world"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "submit,ok,url,skip",
+    [
+        (False, True, "same", False),
+        ("false", True, "same", False),
+        (True, True, "same", True),
+        (False, False, "same", True),
+        (False, True, "changed", True),
+    ],
+)
+async def test_form_batch(submit: bool | str, ok: bool, url: str, skip: bool) -> None:
+    calls = form_calls()
+    calls[0].arguments["submit"] = submit
+    browser = FakeBrowser([], {
+        "a": ToolResult(tool_call_id="a", name="type", ok=ok, content="first", url_after=url),
+        "b": ToolResult(tool_call_id="b", name="type", ok=True, content="second"),
+    })
+    batch = await execute_batch(browser, calls, current_url="same")
+    assert batch.status == "continue"
+    assert browser.executed == (["a"] if skip else ["a", "b"])
+    assert batch.results[1].skipped is skip
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_done_stops_batch(valid: bool) -> None:
+    browser = FakeBrowser([], {})
+    args = {"answer": "blocked"} if valid else {"extra": 1}
+    calls = [ToolCall(id="d", name="done", arguments=args), *form_calls()]
+    batch = await execute_batch(browser, calls, current_url="")
+    assert batch.status == ("done" if valid else "continue")
+    assert batch.answer == ("blocked" if valid else None)
+    assert [r.skipped for r in batch.results] == [False, True, True]
+    assert batch.results[0].ok is valid
+    assert browser.executed == []
+
+
+async def test_partial_results_survive_fatal_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    browser = FakeBrowser([], {})
+    first = ToolResult(tool_call_id="a", name="type", ok=True, content="saved")
+    error = BrokenPipeError("MCP disconnected")
+
+    async def execute(call: ToolCall) -> ToolResult:
+        if call.id == "a":
+            return first
+        raise error
+
+    monkeypatch.setattr(browser, "execute", execute)
+    calls = form_calls()
+    batch = await execute_batch(browser, calls, current_url="")
+    assert batch.status == "error" and batch.error is error
+    assert batch.results == [first] and error.__traceback__ is not None
+
+    agent = BrowserAgent(browser, FakeLLM([LLMResponse(tool_calls=calls)]), runs_dir=tmp_path)
+    summary = await agent.run("Fill form")
+    assert summary.status == "failed" and summary.steps == 1
+    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
+    assert record.tool_results == [first]
+    assert record.fatal_error == "BrokenPipeError: MCP disconnected"
+
+
+async def test_history_commit_and_cancellation(tmp_path: Path) -> None:
+    run = TraceRun("test", "fake", tmp_path, swallow_errors=True)
+    with pytest.raises(asyncio.CancelledError):
+        async with run:
+            async with run.step(1) as first:
+                first.record_llm(LLMResponse(usage=UsageStats(prompt_tokens=5, cost_usd=0.125)))
+                assert run.history == []
+            async with run.step(2) as second:
+                assert run.history == [first.record]
+                second.record_llm(LLMResponse(usage=UsageStats(completion_tokens=3, cached_tokens=2)))
+                raise asyncio.CancelledError()
+    assert run.summary and run.summary.status == "interrupted"
+    assert run.summary.steps == 2
+    assert run.summary.total_prompt_tokens == 5 and run.summary.total_completion_tokens == 3
+    assert run.summary.total_cached_tokens == 2 and run.summary.total_cost_usd == 0.125
+    lines = (run.run_dir / "trajectory.jsonl").read_text().splitlines()
+    assert [StepRecord.model_validate_json(line) for line in lines] == run.history
+    assert run.history[-1].fatal_error.startswith("CancelledError")
+
+
+@pytest.mark.parametrize("finish", [True, False])
+async def test_skipped_done_and_last_step(tmp_path: Path, finish: bool) -> None:
+    browser = FakeBrowser([], {
+        "a": ToolResult(tool_call_id="a", name="click", ok=True, content="clicked", url_after="https://example.com"),
+    })
+    early = ToolCall(id="b", name="done", arguments={"answer": "too soon"})
+    final = ToolCall(id="c", name="done", arguments={"answer": "blocked"})
+    llm = FakeLLM([
+        LLMResponse(tool_calls=[ToolCall(id="a", name="click"), early]),
+        LLMResponse(tool_calls=[final] if finish else []),
+    ])
+    seen = []
+    summary = await BrowserAgent(browser, llm, max_steps=2, runs_dir=tmp_path, on_step=seen.append).run("test")
+    assert len(seen) == summary.steps == 2
+    assert seen[0].tool_results[1].skipped
+    assert summary.status == ("completed" if finish else "max_steps")
+    assert "success" not in json.loads((Path(summary.run_dir) / "summary.json").read_text())
+    assert summary.final_answer == ("blocked" if finish else None)
+
+
+async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None:
+    def edit_step(step: StepRecord) -> None:
+        step.tool_calls[0].arguments.clear()
+        step.usage.prompt_tokens = 0
+
+    done = ToolCall(id="d", name="done", arguments={"answer": "original"})
+    llm = FakeLLM([LLMResponse(tool_calls=[done], usage=UsageStats(prompt_tokens=7))])
+    agent = BrowserAgent(FakeBrowser([], {}), llm, runs_dir=tmp_path, on_step=edit_step)
+    summary = await agent.run("test")
+    assert summary.final_answer == "original"
+    assert summary.total_prompt_tokens == 7
+
+
+async def test_legacy_done_readable_only_in_history() -> None:
+    call = ToolCall(id="d", name="done", arguments={"answer": "blocked", "success": False})
+    result = ToolResult(tool_call_id="d", name="done", ok=True, content="OK")
+    record = StepRecord(step=1, tool_calls=[call], tool_results=[result])
+    restored = StepRecord.model_validate_json(record.model_dump_json())
+    assert restored.tool_calls[0].arguments == call.arguments
+    batch = await execute_batch(FakeBrowser([], {}), [call], current_url="")
+    assert batch.status == "continue" and not batch.results[0].ok
+
+
+@pytest.mark.parametrize("status,code", [
+    ("completed", 0), ("failed", 1), ("max_steps", 1), ("interrupted", 130),
+])
+async def test_cli_exit_status(status, code, monkeypatch, capsys) -> None:
+    args = SimpleNamespace(model="fake", max_steps=1, headless=True, task="test", url=None)
+    monkeypatch.setattr(cli, "PlaywrightMCPBackend", lambda **kwargs: FakeBrowser([], {}))
+
+    async def run(self, task, start_url):
+        return RunSummary(
+            run_id="test", task=task, model="fake", status=status,
+            final_answer="Login required" if status == "completed" else None,
+        )
+
+    monkeypatch.setattr(BrowserAgent, "run", run)
+    assert await cli._run_cli(args) == code
+    output = capsys.readouterr().out
+    assert status in output and "success" not in output
+
+
+async def test_explicit_run_completion(tmp_path: Path) -> None:
+    async with TraceRun("test", "fake", tmp_path) as run:
+        run.mark_done("answer")
+        assert run.status == "completed"
+    assert run.summary and run.summary.final_answer == "answer"
+
+
+async def test_empty_answer_still_completes(tmp_path: Path) -> None:
+    done = ToolCall(id="d", name="done", arguments={"answer": ""})
+    llm = FakeLLM([LLMResponse(tool_calls=[done])])
+    summary = await BrowserAgent(FakeBrowser([], {}), llm, runs_dir=tmp_path).run("test")
+    assert summary.status == "completed" and summary.final_answer == ""
