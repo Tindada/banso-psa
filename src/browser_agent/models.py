@@ -62,11 +62,14 @@ class StepRecord(BaseModel):
     fatal_error: str | None = None
 
 
+RunStatus = Literal["completed", "failed", "interrupted", "max_steps"]
+
+
 class RunSummary(BaseModel):
     run_id: str
     task: str
     model: str
-    status: Literal["completed", "failed", "interrupted", "max_steps"]
+    status: RunStatus
     success: bool = False
     final_answer: str | None = None
     error: str | None = None

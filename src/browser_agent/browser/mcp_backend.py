@@ -15,7 +15,6 @@ from browser_agent.models import Observation, ToolCall, ToolResult
 from .base import BrowserBackend
 from .tools import (
     ClickArgs,
-    DoneArgs,
     GoBackArgs,
     GotoArgs,
     PressKeyArgs,
@@ -232,14 +231,6 @@ class PlaywrightMCPBackend(BrowserBackend):
                 content=f"Invalid tool arguments: {exc}",
             )
 
-        if isinstance(parsed, DoneArgs):
-            return ToolResult(
-                tool_call_id=call.id,
-                name=call.name,
-                ok=True,
-                content="Task marked as done.",
-            )
-
         try:
             mcp_name, mcp_args = self._translate(parsed)
             ok, raw_text = await self._call_mcp(mcp_name, mcp_args)
@@ -300,7 +291,7 @@ class PlaywrightMCPBackend(BrowserBackend):
         if isinstance(parsed, ScrollArgs):
             delta = parsed.amount if parsed.direction == "down" else -parsed.amount
             fn = (
-                f"() => {{ window.scrollBy(0, {delta}); "
+                f"() => {{ window.scrollBy({{top: {delta}, behavior: 'instant'}}); "
                 "return `Scrolled. scrollY=${Math.round(window.scrollY)}/` + "
                 "`${Math.max(0, document.documentElement.scrollHeight - window.innerHeight)}`; }"
             )

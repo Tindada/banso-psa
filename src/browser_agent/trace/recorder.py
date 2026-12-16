@@ -10,6 +10,7 @@ from pathlib import Path
 from browser_agent.models import (
     LLMResponse,
     Observation,
+    RunStatus,
     RunSummary,
     StepRecord,
     ToolResult,
@@ -77,7 +78,7 @@ class TraceRun:
         self.run_dir = Path(base_dir) / self.run_id
         self.swallow_errors = swallow_errors
 
-        self.status: str = "failed"
+        self.status: RunStatus = "failed"
         self.success: bool = False
         self.final_answer: str | None = None
         self.error: str | None = None
@@ -137,7 +138,7 @@ class TraceRun:
             run_id=self.run_id,
             task=self.task,
             model=self.model,
-            status=self.status,  # type: ignore[arg-type]
+            status=self.status,
             success=self.success,
             final_answer=self.final_answer,
             error=self.error,
