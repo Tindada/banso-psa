@@ -26,6 +26,7 @@ from .tools import (
 )
 
 MAX_SNAPSHOT_CHARS = 15_000
+MAX_ERROR_CHARS = 1_500
 DEFAULT_MCP_PACKAGE = "@playwright/mcp@0.0.87"
 
 _URL_RE = re.compile(r"^- Page URL:\s*(.+)$", re.MULTILINE)
@@ -251,11 +252,14 @@ class PlaywrightMCPBackend(BrowserBackend):
             )
 
         if not ok:
+            error_text = raw_text or f"MCP tool '{mcp_name}' returned an error."
+            if len(error_text) > MAX_ERROR_CHARS:
+                error_text = error_text[:MAX_ERROR_CHARS] + "\n... [Error truncated]"
             return ToolResult(
                 tool_call_id=call.id,
                 name=call.name,
                 ok=False,
-                content=raw_text or f"MCP tool '{mcp_name}' returned an error.",
+                content=error_text,
             )
 
         parsed_obs = self._parse_observation(raw_text)

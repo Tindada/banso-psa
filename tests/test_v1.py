@@ -567,3 +567,20 @@ async def test_start_url_failure_does_not_spoof_url_for_circuit_breaker(
     assert browser.executed == ["init_goto", "c1"]
     assert "URL: (blank)" in llm.seen_messages[0][1]["content"]
     assert "Initial navigation to https://target.example failed" in llm.seen_messages[0][1]["content"]
+
+
+async def test_mcp_backend_execute_truncates_long_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = PlaywrightMCPBackend()
+
+    async def fake_call_mcp(name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+        assert name == "browser_click"
+        assert arguments == {"target": "e1"}
+        return False, "E" * 5000
+
+    monkeypatch.setattr(backend, "_call_mcp", fake_call_mcp)
+    res = await backend.execute(ToolCall(id="c1", name="click", arguments={"ref": "e1"}))
+    assert res.ok is False
+    assert "Error truncated" in res.content
+    assert len(res.content) < 2000
