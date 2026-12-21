@@ -6,18 +6,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from agent_core.context.builder import SimpleContextBuilder
 from agent_core.llm.client import LLMClient
-from agent_core.models import StepRecord
-
-
-def test_context_builder_never_emits_consecutive_user_messages() -> None:
-    builder = SimpleContextBuilder()
-    assert builder.build("Find title", [])[1] == {"role": "user", "content": "Task: Find title"}
-    step = StepRecord(step=1, assistant_content="Thinking without tool")
-    messages = builder.build("Find title", [step])
-    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
-    assert "No tool was called" in messages[-1]["content"]
 
 
 async def test_llm_client_tool_call_parsing(

@@ -49,7 +49,7 @@ summary = asyncio.run(Agent(executor=executor, llm=llm).run("Echo hello"))
 print(summary.final_answer)
 ```
 
-[Agent](src/agent_core/agent.py) builds messages from the task and full history. [Executor](src/agent_core/executor.py) routes each call by name, in order. Names must be unique. The built-in `done(answer=...)` finishes the task and skips subsequent calls. Ordinary failures return an error message and the batch continues. A raised exception ends the run and preserves earlier results. Wait for a new turn before making decisions that depend on a tool result.
+[Agent](src/agent_core/agent.py) builds messages from the task and full history. [Executor](src/agent_core/executor.py) routes each call by name, in order. Names must be unique. The first reply without tool calls ends the run. Its text becomes the final answer (empty if absent). A reply containing both text and tool calls continues the loop. Ordinary failures return an error message and the batch continues. A raised exception ends the run and preserves earlier results. Wait for a new turn before making decisions that depend on a tool result.
 
 ## Browser plugin
 

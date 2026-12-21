@@ -96,14 +96,14 @@ class TraceRun:
     def total_cost_usd(self) -> float:
         return sum((step.usage.cost_usd for step in self.history), 0.0)
 
-    def mark_done(self, answer: str) -> None:
+    def mark_completed(self, answer: str) -> None:
         self.status = "completed"
         self.final_answer = answer
         self.error = None
 
     def mark_max_steps(self) -> None:
         self.status = "max_steps"
-        self.error = "Reached max_steps without calling done"
+        self.error = "Reached max_steps before a tool-free reply"
 
     def _append_step(self, record: StepRecord) -> None:
         self.history.append(record)

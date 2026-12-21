@@ -19,7 +19,6 @@ class ToolResult(BaseModel):
     name: str
     ok: bool
     content: str
-    skipped: bool = False
 
 
 class UsageStats(BaseModel):

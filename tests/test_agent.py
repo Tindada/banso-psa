@@ -13,8 +13,19 @@ from agent_core.models import LLMResponse, StepRecord, ToolCall, ToolResult, Usa
 from .fakes import FakeProvider, FakeLLM
 
 
-def done_response() -> LLMResponse:
-    return LLMResponse(tool_calls=[ToolCall(id="done", name="done", arguments={"answer": "OK"})])
+@pytest.mark.parametrize("content", ["OK", "", None])
+async def test_first_tool_free_reply_finishes(tmp_path, content):
+    llm = FakeLLM([LLMResponse(content=content, usage=UsageStats(completion_tokens=7))])
+    seen = []
+    agent = Agent(Executor([]), llm, max_steps=1, runs_dir=tmp_path, on_step=seen.append)
+    summary = await agent.run("Reply")
+    assert summary.status == "completed" and summary.steps == 1
+    assert summary.final_answer == (content or "")
+    assert summary.total_completion_tokens == 7
+    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
+    assert seen == [record]
+    assert record.assistant_content == content
+    assert record.tool_calls == record.tool_results == []
 
 
 async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -> None:
@@ -35,7 +46,7 @@ async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -
 
 
 async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> None:
-    llm = FakeLLM([done_response()])
+    llm = FakeLLM([LLMResponse(content="OK")])
 
     with pytest.raises(ValueError, match="max_steps"):
         Agent(executor=Executor([]), llm=llm, max_steps=0, runs_dir=tmp_path)
@@ -77,11 +88,11 @@ def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg_override.model == "anthropic/claude-sonnet-4-5"
 
 
-async def test_agent_recovers_from_invalid_done_json(tmp_path: Path) -> None:
-    bad = ToolCall(id="bad", name="done", parse_error="Malformed JSON arguments: bad json")
-    llm = FakeLLM([LLMResponse(tool_calls=[bad]), done_response()])
+async def test_agent_recovers_from_invalid_tool_json(tmp_path: Path) -> None:
+    bad = ToolCall(id="bad", name="echo", parse_error="Malformed JSON arguments: bad json")
+    llm = FakeLLM([LLMResponse(tool_calls=[bad]), LLMResponse(content="OK")])
     agent = Agent(Executor([]), llm, max_steps=2, runs_dir=tmp_path)
-    summary = await agent.run("Test done parse error recovery")
+    summary = await agent.run("Test tool parse error recovery")
     assert summary.status == "completed"
     assert summary.steps == 2
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
@@ -104,23 +115,19 @@ async def test_partial_results_persist_on_disconnect(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("finish", [True, False])
-async def test_invalid_done_and_last_step(tmp_path: Path, finish: bool) -> None:
-    provider = FakeProvider({
-        "a": ToolResult(tool_call_id="a", name="echo", ok=True, content="hello"),
-    })
-    early = ToolCall(id="b", name="done", arguments={})
-    final = ToolCall(id="c", name="done", arguments={"answer": "blocked"})
+async def test_last_step_with_or_without_tools(tmp_path: Path, finish: bool) -> None:
+    provider = FakeProvider()
     llm = FakeLLM([
-        LLMResponse(tool_calls=[ToolCall(id="a", name="echo"), early]),
-        LLMResponse(tool_calls=[final] if finish else []),
+        LLMResponse(content="Checking", tool_calls=[ToolCall(id="a", name="echo")]),
+        LLMResponse(content="Final") if finish else LLMResponse(tool_calls=[ToolCall(id="b", name="echo")]),
     ])
     seen = []
-    summary = await Agent(Executor([provider]), llm, max_steps=2, runs_dir=tmp_path, on_step=seen.append).run("test")
+    agent = Agent(Executor([provider]), llm, max_steps=2, runs_dir=tmp_path, on_step=seen.append)
+    summary = await agent.run("test")
     assert len(seen) == summary.steps == 2
-    assert not seen[0].tool_results[1].ok and not seen[0].tool_results[1].skipped
+    assert provider.executed == (["a"] if finish else ["a", "b"])
     assert summary.status == ("completed" if finish else "max_steps")
-    assert "success" not in json.loads((Path(summary.run_dir) / "summary.json").read_text())
-    assert summary.final_answer == ("blocked" if finish else None)
+    assert summary.final_answer == ("Final" if finish else None)
 
 
 async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None:
@@ -136,10 +143,9 @@ async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None
         "a": ToolResult(tool_call_id="a", name="echo", ok=True, content="hello"),
     })
     echo = ToolCall(id="a", name="echo", arguments={"text": "hello"})
-    done = ToolCall(id="b", name="done", arguments={"answer": "finished"})
     llm = FakeLLM([
         LLMResponse(tool_calls=[echo], usage=UsageStats(prompt_tokens=7)),
-        LLMResponse(tool_calls=[done]),
+        LLMResponse(content="finished"),
     ])
     agent = Agent(Executor([provider]), llm, runs_dir=tmp_path, on_step=edit_step)
     summary = await agent.run("test")
@@ -153,10 +159,14 @@ async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None
 async def test_echo_round_trip_without_browser(tmp_path):
     llm = FakeLLM([
         LLMResponse(tool_calls=[ToolCall(id="a", name="echo", arguments={"text": "hello"})]),
-        done_response(),
+        LLMResponse(content="OK"),
     ])
     summary = await Agent(Executor([FakeProvider()]), llm, runs_dir=tmp_path).run("Repeat hello")
     assert summary.status == "completed" and summary.steps == 2
-    assert llm.seen_messages[1][-1] == {"role": "tool", "tool_call_id": "a", "content": "hello"}
+    messages = llm.seen_messages[1]
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
+    assert messages[1]["content"] == "Task: Repeat hello"
+    assert messages[2]["tool_calls"][0]["id"] == "a"
+    assert messages[-1] == {"role": "tool", "tool_call_id": "a", "content": "hello"}
     assert "browser" not in str(llm.seen_messages).lower()
     assert "snapshot" not in str(llm.seen_messages).lower()

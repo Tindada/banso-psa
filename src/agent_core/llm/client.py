@@ -55,11 +55,12 @@ class LLMClient:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "tools": tools,
             "stream": False,
             "timeout": self.timeout,
             "num_retries": self.num_retries,
         }
+        if tools:
+            kwargs["tools"] = tools
         if self.api_key:
             kwargs["api_key"] = self.api_key
         if self.api_base:

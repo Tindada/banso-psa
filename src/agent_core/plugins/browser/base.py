@@ -5,8 +5,6 @@ class Observation(BaseModel):
     url: str = ""
     title: str = ""
     snapshot: str = ""
-    raw_length: int = 0
-    truncated: bool = False
     tabs: list[str] = Field(default_factory=list)
 
     def render(self) -> str:

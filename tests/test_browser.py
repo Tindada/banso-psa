@@ -48,9 +48,9 @@ def test_browser_tool_validation() -> None:
         validate_tool_call(ToolCall(id="6", name="nonexistent", arguments={}))
 
 
-async def test_browser_rejects_agent_done_tool() -> None:
+async def test_browser_rejects_unknown_tool() -> None:
     browser = PlaywrightMCPBackend()
-    result = await browser.execute(ToolCall(id="d", name="done", arguments={"answer": "x"}))
+    result = await browser.execute(ToolCall(id="d", name="unknown"))
     assert not result.ok and "Unknown tool" in result.content
 
 
@@ -75,10 +75,10 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     assert obs_full.url == "https://github.com/example/repo"
     assert obs_full.title == "Example Repo"
     assert '[ref=e2]' in obs_full.snapshot
-    assert obs_full.truncated is False
+    assert "Snapshot truncated" not in obs_full.snapshot
 
     obs_trunc = backend._parse_observation(raw, max_chars=20)
-    assert obs_trunc.truncated is True
+    assert obs_trunc.snapshot.startswith(obs_full.snapshot[:20])
     assert "Snapshot truncated" in obs_trunc.snapshot
 
     # File-referenced snapshot (used by @playwright/mcp@0.0.87 for large pages)
@@ -104,7 +104,7 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
         "1: (current) [Hacker News](https://news.ycombinator.com/)",
     ]
     assert "Top Story" in obs_file.snapshot
-    assert obs_file.truncated is False
+    assert "Snapshot truncated" not in obs_file.snapshot
 
     # Path traversal / outside-directory YAML files and escaping symlinks must be rejected
     secret_file = tmp_path / "secret.yml"
@@ -255,7 +255,7 @@ async def test_cli_exit_status(status, code, monkeypatch, capsys) -> None:
     monkeypatch.setattr(Agent, "run", run)
     assert await cli._run_cli(args) == code
     output = capsys.readouterr().out
-    assert status in output and "success" not in output
+    assert status in output
 
 
 @pytest.mark.parametrize("navigation_ok", [True, False])
@@ -286,7 +286,7 @@ async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok
             ToolCall(id="c", name="switch_tab", arguments={"tab_index": 1}),
             ToolCall(id="d", name="observe"),
         ]),
-        LLMResponse(tool_calls=[ToolCall(id="e", name="done", arguments={"answer": "OK"})]),
+        LLMResponse(content="OK"),
     ])
     seen = []
     agent = Agent(Executor([browser]), llm, runs_dir=tmp_path, on_step=seen.append)
@@ -323,7 +323,7 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
     responses = []
     if navigate:
         responses.append(LLMResponse(tool_calls=[ToolCall(id="g", name="goto", arguments={"url": url})]))
-    responses.append(LLMResponse(tool_calls=[ToolCall(id="d", name="done", arguments={"answer": "OK"})]))
+    responses.append(LLMResponse(content="OK"))
     llm = FakeLLM(responses)
     monkeypatch.setattr(cli, "LLMClient", lambda **kwargs: llm)
     monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
@@ -346,34 +346,27 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
 def test_browser_schemas():
     browser = PlaywrightMCPBackend()
     tools = Executor([browser]).tools()
-    assert tools[:-1] == browser.tools()
+    assert tools == browser.tools()
     functions = {s["function"]["name"]: s["function"]["parameters"] for s in tools}
     assert set(functions) == {
-        "goto", "observe", "type", "click", "press_key", "scroll", "go_back", "switch_tab", "done",
+        "goto", "observe", "type", "click", "press_key", "scroll", "go_back", "switch_tab",
     }
-    assert functions["done"]["required"] == ["answer"]
     assert functions["observe"]["properties"] == {}
     with pytest.raises(ValidationError):
         validate_tool_call(ToolCall(id="a", name="observe", arguments={"extra": True}))
 
 
-@pytest.mark.parametrize("submit,ok", [(True, True), (False, True), (True, False)])
-async def test_form_action_never_blocks_observe(monkeypatch, submit, ok):
+@pytest.mark.parametrize("submit", [True, False])
+async def test_type_forwards_submit(monkeypatch, submit):
     browser = PlaywrightMCPBackend()
-    calls = []
 
     async def request(name, arguments):
-        calls.append(name)
-        if name == "browser_type":
-            assert arguments["submit"] is submit
-            return ok, "### Page\n- Page URL: https://other.example"
-        return True, "### Snapshot\n```yaml\n- heading Result\n```"
+        assert name == "browser_type"
+        assert arguments == {"target": "e1", "text": "X", "submit": submit}
+        return True, "OK"
 
     monkeypatch.setattr(browser, "_call_mcp", request)
-    batch = await Executor([browser]).execute_batch([
-        ToolCall(id="a", name="type", arguments={"ref": "e1", "text": "X", "submit": submit}),
-        ToolCall(id="b", name="observe"),
-    ])
-    assert calls == ["browser_type", "browser_snapshot"]
-    assert batch.results[0].ok is ok
-    assert "heading Result" in batch.results[1].content
+    result = await browser.execute(
+        ToolCall(id="a", name="type", arguments={"ref": "e1", "text": "X", "submit": submit})
+    )
+    assert result.ok

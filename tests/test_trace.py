@@ -31,7 +31,7 @@ async def test_history_commit_and_cancellation(tmp_path: Path) -> None:
 
 async def test_fatal_error_takes_precedence_over_completion(tmp_path: Path) -> None:
     async with TraceRun("test", "fake", tmp_path, swallow_errors=True) as run:
-        run.mark_done("answer")
+        run.mark_completed("answer")
         raise RuntimeError("failure after completion")
 
     assert run.summary and run.summary.status == "failed"

@@ -185,9 +185,7 @@ class PlaywrightMCPBackend:
                 if file_content is not None:
                     snapshot_body = file_content
 
-        raw_length = len(snapshot_body)
-        truncated = raw_length > max_chars
-        if truncated:
+        if len(snapshot_body) > max_chars:
             snapshot_body = (
                 snapshot_body[:max_chars]
                 + "\n... [Snapshot truncated due to length; use scroll to inspect more]"
@@ -203,8 +201,6 @@ class PlaywrightMCPBackend:
             url=url,
             title=title,
             snapshot=snapshot_body,
-            raw_length=raw_length,
-            truncated=truncated,
             tabs=tabs,
         )
 

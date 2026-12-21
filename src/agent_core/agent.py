@@ -55,8 +55,7 @@ class Agent:
 
                     execution = await self.executor.execute_batch(response.tool_calls)
                     step.record_tool_results(execution.results)
-                    if execution.status == "error":
-                        assert execution.error is not None
+                    if execution.error is not None:
                         raise execution.error
 
                 if self.on_step:
@@ -65,9 +64,8 @@ class Agent:
                     except Exception as exc:
                         print(f"[on_step callback error] {exc}", file=sys.stderr)
 
-                if execution.status == "done":
-                    assert execution.answer is not None
-                    trace_run.mark_done(execution.answer)
+                if not response.tool_calls:
+                    trace_run.mark_completed(response.content or "")
                     break
             else:
                 trace_run.mark_max_steps()

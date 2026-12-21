@@ -18,10 +18,10 @@ Only use element refs from the latest snapshot."""
 
 def _print_step(step: StepRecord) -> None:
     print(f"\n[Step {step.step}]")
-    if step.assistant_content:
+    if step.tool_calls and step.assistant_content:
         print(f"  Thought: {step.assistant_content.strip()}")
     for tc, tr in zip(step.tool_calls, step.tool_results):
-        status = "SKIP" if tr.skipped else ("OK" if tr.ok else "ERR")
+        status = "OK" if tr.ok else "ERR"
         print(f"  Tool: {tc.name}({tc.arguments}) -> [{status}] {tr.content[:140]}")
     u = step.usage
     print(
