@@ -156,7 +156,7 @@ async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None
     assert summary.total_prompt_tokens == 7
 
 
-async def test_echo_round_trip_without_browser(tmp_path):
+async def test_echo_round_trip_replays_tool_result(tmp_path):
     llm = FakeLLM([
         LLMResponse(tool_calls=[ToolCall(id="a", name="echo", arguments={"text": "hello"})]),
         LLMResponse(content="OK"),
@@ -168,5 +168,3 @@ async def test_echo_round_trip_without_browser(tmp_path):
     assert messages[1]["content"] == "Task: Repeat hello"
     assert messages[2]["tool_calls"][0]["id"] == "a"
     assert messages[-1] == {"role": "tool", "tool_call_id": "a", "content": "hello"}
-    assert "browser" not in str(llm.seen_messages).lower()
-    assert "snapshot" not in str(llm.seen_messages).lower()

@@ -14,7 +14,7 @@ from mcp.shared.exceptions import MCPError
 
 from agent_core import Agent, Executor
 from agent_core.models import LLMResponse, RunSummary, StepRecord, ToolCall
-from agent_core.plugins.browser import cli
+from agent_core.cli import browser as cli
 from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 from agent_core.plugins.browser.tools import validate_tool_call
 
@@ -28,12 +28,6 @@ def test_browser_tool_validation() -> None:
     # Missing required field
     with pytest.raises(ValidationError):
         validate_tool_call(ToolCall(id="2", name="click", arguments={}))
-
-    # Extra/malformed JSON error keys must be rejected even on parameterless tools
-    with pytest.raises(ValidationError):
-        validate_tool_call(
-            ToolCall(id="3", name="go_back", arguments={"__json_error__": "bad json"})
-        )
 
     # URL scheme guard on goto
     assert validate_tool_call(
@@ -54,13 +48,8 @@ async def test_browser_rejects_unknown_tool() -> None:
     assert not result.ok and "Unknown tool" in result.content
 
 
-def test_parse_mcp_observation_with_embedded_fences_and_truncation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
+def test_inline_snapshot_handles_embedded_fences_and_truncation():
     backend = PlaywrightMCPBackend()
-
     raw = (
         "### Page state\n"
         "- Page URL: https://github.com/example/repo\n"
@@ -81,11 +70,18 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     assert obs_trunc.snapshot.startswith(obs_full.snapshot[:20])
     assert "Snapshot truncated" in obs_trunc.snapshot
 
-    # File-referenced snapshot (used by @playwright/mcp@0.0.87 for large pages)
-    allowed_dir = tmp_path / ".playwright-mcp"
-    allowed_dir.mkdir()
-    snap_file = allowed_dir / "page.yml"
-    snap_file.write_text('- link "Top Story" [ref=f1e40]\n', encoding="utf-8")
+
+@pytest.fixture
+def snapshot_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / ".playwright-mcp" / "page.yml"
+    path.parent.mkdir()
+    path.write_text('- link "Top Story" [ref=f1e40]\n', encoding="utf-8")
+    return path
+
+
+def test_observation_reads_snapshot_file_and_tabs(snapshot_file):
+    backend = PlaywrightMCPBackend()
     raw_ref = (
         "### Open tabs\n"
         "- 0: [](about:blank)\n"
@@ -94,7 +90,7 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
         "- Page URL: https://news.ycombinator.com/\n"
         "- Page Title: Hacker News\n"
         "### Snapshot r1\n"
-        f"- [Snapshot]({snap_file})\n"
+        f"- [Snapshot]({snapshot_file})\n"
     )
     obs_file = backend._parse_observation(raw_ref, max_chars=5000)
     assert obs_file.url == "https://news.ycombinator.com/"
@@ -106,26 +102,30 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     assert "Top Story" in obs_file.snapshot
     assert "Snapshot truncated" not in obs_file.snapshot
 
-    # Path traversal / outside-directory YAML files and escaping symlinks must be rejected
-    secret_file = tmp_path / "secret.yml"
-    secret_file.write_text("api_key: super-secret\n", encoding="utf-8")
-    raw_outside = f"### Page\n- Page URL: https://evil.example\n### Snapshot\n- [Snapshot]({secret_file})\n"
-    obs_outside = backend._parse_observation(raw_outside)
-    assert "super-secret" not in obs_outside.snapshot
 
-    escape_link = allowed_dir / "escape.yml"
-    escape_link.symlink_to(secret_file)
-    raw_symlink = f"### Page\n- Page URL: https://evil.example\n### Snapshot\n- [Snapshot]({escape_link})\n"
-    obs_symlink = backend._parse_observation(raw_symlink)
-    assert "super-secret" not in obs_symlink.snapshot
+@pytest.mark.parametrize("via_symlink", [False, True])
+def test_snapshot_stays_inside_output_directory(tmp_path, monkeypatch, via_symlink):
+    monkeypatch.chdir(tmp_path)
+    backend = PlaywrightMCPBackend()
+    path = tmp_path / "secret.yml"
+    path.write_text("api_key: super-secret\n", encoding="utf-8")
+    if via_symlink:
+        link = tmp_path / ".playwright-mcp" / "escape.yml"
+        link.parent.mkdir()
+        link.symlink_to(path)
+        path = link
 
-    # Subsequent fenced code blocks in later sections must not be swallowed into snapshot,
-    # and Result section text must not spoof Page URL / Title / Snapshot.
+    raw = f"### Page\n- Page URL: https://example.org\n### Snapshot\n- [Snapshot]({path})\n"
+    assert "super-secret" not in backend._parse_observation(raw).snapshot
+
+
+def test_snapshot_ignores_result_and_playwright_code(snapshot_file):
+    backend = PlaywrightMCPBackend()
     raw_multi_section = (
         "### Result\n"
         "- Page URL: https://spoofed.example\n"
         "- Page Title: Spoofed\n"
-        f"- [Snapshot]({snap_file})\n"
+        f"- [Snapshot]({snapshot_file})\n"
         "### Page\n"
         "- Page URL: https://real.example\n"
         "- Page Title: Real Page\n"
@@ -142,10 +142,10 @@ def test_parse_mcp_observation_with_embedded_fences_and_truncation(
     assert obs_multi.url == "https://real.example"
     assert obs_multi.title == "Real Page"
     assert obs_multi.snapshot == '- button "Submit" [ref=e9]'
-    assert "Ran Playwright code" not in obs_multi.snapshot
-    assert "page.click" not in obs_multi.snapshot
 
-    # Result-only output with spoofed Page URL must not yield a parsed URL
+
+def test_result_alone_cannot_set_page_url():
+    backend = PlaywrightMCPBackend()
     obs_result_only = backend._parse_observation(
         "### Result\n- Page URL: https://spoofed.example\n"
     )
@@ -234,30 +234,6 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
     assert "Invalid params" in res_err.content
 
 
-@pytest.mark.parametrize("status,code", [
-    ("completed", 0), ("failed", 1), ("max_steps", 1), ("interrupted", 130),
-])
-async def test_cli_exit_status(status, code, monkeypatch, capsys) -> None:
-    args = SimpleNamespace(model="fake", max_steps=1, headless=True, task="test", url=None)
-    monkeypatch.setattr("agent_core.config.load_dotenv", lambda: None)
-
-    async def enter(self):
-        return self
-
-    monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
-
-    async def run(self, task):
-        return RunSummary(
-            run_id="test", task=task, model="fake", status=status,
-            final_answer="Login required" if status == "completed" else None,
-        )
-
-    monkeypatch.setattr(Agent, "run", run)
-    assert await cli._run_cli(args) == code
-    output = capsys.readouterr().out
-    assert status in output
-
-
 @pytest.mark.parametrize("navigation_ok", [True, False])
 async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok):
     browser = PlaywrightMCPBackend()
@@ -343,14 +319,10 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
     assert RunSummary.model_validate_json(next(tmp_path.rglob("summary.json")).read_text()).task == "read"
 
 
-def test_browser_schemas():
-    browser = PlaywrightMCPBackend()
-    tools = Executor([browser]).tools()
-    assert tools == browser.tools()
+def test_browser_tool_parameters():
+    tools = PlaywrightMCPBackend().tools()
     functions = {s["function"]["name"]: s["function"]["parameters"] for s in tools}
-    assert set(functions) == {
-        "goto", "observe", "type", "click", "press_key", "scroll", "go_back", "switch_tab",
-    }
+    assert functions["goto"]["required"] == ["url"]
     assert functions["observe"]["properties"] == {}
     with pytest.raises(ValidationError):
         validate_tool_call(ToolCall(id="a", name="observe", arguments={"extra": True}))

@@ -1,0 +1,57 @@
+"""DeepSeek web tools. The caller owns the HTTP client."""
+
+import asyncio
+from typing import Any
+
+import httpx
+
+
+class DeepSeekSDK:
+    def __init__(self, client: httpx.AsyncClient, api_key: str):
+        self._client = client
+        self._key = api_key
+        self._slots = asyncio.Semaphore(8)
+
+    async def _post(self, tool: str, **payload) -> dict:
+        async with self._slots:
+            try:
+                response = await self._client.post(
+                    f"https://api.deepseek.com/v1/tools/{tool}",
+                    headers={"Authorization": f"Bearer {self._key}"},
+                    json=payload,
+                    timeout=20,
+                )
+                response.raise_for_status()
+                data = response.json()
+            except httpx.HTTPStatusError as exc:
+                raise RuntimeError(f"{tool} failed (HTTP {exc.response.status_code})") from None
+            except httpx.RequestError:
+                raise RuntimeError(f"{tool} request failed or timed out") from None
+            except ValueError:
+                raise RuntimeError(f"{tool} returned invalid JSON") from None
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Invalid {tool} response")
+        return data
+
+    async def search(self, query: str, count: int = 10) -> list[dict[str, Any]]:
+        if not isinstance(query, str) or not query.strip() or len(query) > 10000:
+            raise ValueError("query must contain 1–10000 characters and not be blank")
+        if type(count) is not int or not 1 <= count <= 50:
+            raise ValueError("count must be an integer from 1 to 50")
+        data = await self._post("search", query=query, count=count, need_content=False)
+        results = data.get("results")
+        if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
+            raise RuntimeError("Invalid search results")
+        return results
+
+    async def fetch(self, url: str) -> str:
+        if not isinstance(url, str) or len(url) > 8192:
+            raise ValueError("Expected a URL of up to 8192 characters")
+        parsed = httpx.URL(url)
+        if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
+            raise ValueError("Expected an HTTP(S) URL without credentials")
+        data = await self._post("fetch", url=url)
+        content = data.get("content")
+        if not isinstance(content, str):
+            raise RuntimeError("Invalid fetch content")
+        return content
