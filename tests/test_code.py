@@ -42,22 +42,30 @@ async def test_agent_reuses_pages_but_replays_only_stdout(tmp_path):
         assert [t["function"]["name"] for t in executor.tools()] == ["exec"]
         summary = await Agent(executor, llm, runs_dir=tmp_path).run("task")
     assert summary.status == "completed"
-    assert [m["content"] for m in llm.seen_messages[-1] if m["role"] == "tool"] == [
-        "2\n", "source=b",
-    ]
+    messages = [m for m in llm.seen_messages[-1] if m["role"] == "tool"]
+    assert [m["content"] for m in messages] == ["2\n", "source=b"]
+    assert all("meta" not in m for m in messages)
     async with MontyRuntime.open() as other:
-        ok, msg = await other.execute("print(pages)")
-        assert not ok and "NameError" in msg
+        ok, output = await other.execute("print(pages)")
+        assert not ok and "NameError" in output.content
+        assert output.total_chars == 0
 
 
 async def test_output_budget_per_exec():
     async with MontyRuntime.open() as runtime:
-        ok, output = await runtime.execute(f'page = "字" * {MAX_OUTPUT} + "end"\nprint(page[:-3], end="")')
-        assert ok and output == "字" * MAX_OUTPUT
-        ok, output = await runtime.execute('print("ab")\nprint(page)\nprint("again")')
-        assert ok and output[:MAX_OUTPUT] == "ab\n" + "字" * (MAX_OUTPUT - 3)
-        assert output[MAX_OUTPUT:].count("truncated") == 1 and "again" not in output
-        assert await runtime.execute('print(page[-3:])') == (True, "end\n")
+        provider = CodeToolProvider(runtime)
+        exact = await provider.execute(call(f'page = "字" * {MAX_OUTPUT} + "end"\nprint(page[:-3], end="")'))
+        assert exact.ok and exact.content == "字" * MAX_OUTPUT
+        assert exact.meta == {"output_chars": MAX_OUTPUT, "truncated": False}
+
+        result = await provider.execute(call('print("ab")\nprint(page)\nprint("again")'))
+        assert result.ok and result.content[:MAX_OUTPUT] == "ab\n" + "字" * (MAX_OUTPUT - 3)
+        assert result.content[MAX_OUTPUT:].count("truncated") == 1 and "again" not in result.content
+        assert result.meta == {"output_chars": MAX_OUTPUT + len("ab\nend\nagain\n"), "truncated": True}
+
+        tail = await provider.execute(call('print(page[-3:])'))
+        assert tail.ok and tail.content == "end\n"
+        assert tail.meta == {"output_chars": 4, "truncated": False}
 
 
 async def test_recoverable_errors_and_permissions():

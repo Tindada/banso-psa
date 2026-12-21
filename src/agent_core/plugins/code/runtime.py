@@ -13,13 +13,19 @@ TRUNCATED = "\n[Output truncated. Print a smaller slice.]"
 class Output:
     def __init__(self):
         self.content = ""
+        self.total_chars = 0
+        self.truncated = False
 
     def capture(self, stream: str, data: str) -> None:
-        remaining = MAX_OUTPUT - len(self.content)
-        if stream != "stdout" or remaining < 0:
+        if stream != "stdout":
             return
+        self.total_chars += len(data)
+        if self.truncated:
+            return
+        remaining = MAX_OUTPUT - len(self.content)
         self.content += data[:remaining]
         if len(data) > remaining:
+            self.truncated = True
             self.content += TRUNCATED
 
 
@@ -43,7 +49,7 @@ class MontyRuntime:
             async with pool.checkout(limits=limits) as session:
                 yield cls(session, functions or {})
 
-    async def execute(self, code: str) -> tuple[bool, str]:
+    async def execute(self, code: str) -> tuple[bool, Output]:
         output = Output()
         try:
             async with asyncio.timeout(60):
@@ -54,8 +60,9 @@ class MontyRuntime:
                 )
         except (MontySyntaxError, MontyRuntimeError) as exc:
             error = str(exc)[:2000]
-            return False, "\n".join(filter(None, [output.content, error]))
+            output.content = "\n".join(filter(None, [output.content, error]))
+            return False, output
         except TimeoutError as exc:
             # Cancelling a feed can invalidate the session.
             raise RuntimeError("Monty execution exceeded 60 seconds") from exc
-        return True, output.content
+        return True, output

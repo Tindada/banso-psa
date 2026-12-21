@@ -27,7 +27,13 @@ class CodeToolProvider:
         try:
             args = ExecArgs.model_validate(call.arguments)
         except ValidationError as exc:
-            ok, content = False, str(exc)
-        else:
-            ok, content = await self.runtime.execute(args.code)
-        return ToolResult(tool_call_id=call.id, name=call.name, ok=ok, content=content)
+            return ToolResult(tool_call_id=call.id, name=call.name, ok=False, content=str(exc))
+
+        ok, output = await self.runtime.execute(args.code)
+        return ToolResult(
+            tool_call_id=call.id,
+            name=call.name,
+            ok=ok,
+            content=output.content,
+            meta={"output_chars": output.total_chars, "truncated": output.truncated},
+        )

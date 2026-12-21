@@ -59,6 +59,7 @@ async def test_search_rejects_invalid_arguments_and_handles_errors():
                 'await search("topic", need_content=True)', 'await search("x", 51)',
                 'await fetch("file:///tmp")', 'await search("timeout")', 'await search("error")',
             ]:
-                ok, content = await runtime.execute(code)
-                assert not ok and content and "secret" not in content
-            assert await runtime.execute('print(await search("none"))') == (True, "[]\n")
+                ok, output = await runtime.execute(code)
+                assert not ok and output.content and "secret" not in output.content
+            ok, output = await runtime.execute('print(await search("none"))')
+            assert ok and output.content == "[]\n"

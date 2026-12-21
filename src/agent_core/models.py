@@ -19,6 +19,7 @@ class ToolResult(BaseModel):
     name: str
     ok: bool
     content: str
+    meta: dict[str, Any] = Field(default_factory=dict)
 
 
 class UsageStats(BaseModel):
