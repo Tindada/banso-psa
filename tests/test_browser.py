@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from mcp import types as mcp_types
-from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
-from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
-from browser_agent.browser.tools import validate_tool_call
-from browser_agent.models import ToolCall
+pytest.importorskip("mcp")
+
+from mcp import types as mcp_types
+from mcp.shared.exceptions import MCPError
+
+from agent_core import Agent, Executor
+from agent_core.models import LLMResponse, RunSummary, StepRecord, ToolCall
+from agent_core.plugins.browser import cli
+from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
+from agent_core.plugins.browser.tools import validate_tool_call
+
+from .fakes import FakeLLM
 
 
 def test_browser_tool_validation() -> None:
@@ -155,10 +163,10 @@ async def test_blank_page_fields_do_not_consume_snapshot_lines(monkeypatch: pyte
         return True, raw
 
     monkeypatch.setattr(backend, "_call_mcp", fake_call_mcp)
-    obs = await backend.observe()
-    assert (obs.url, obs.title, obs.snapshot) == ("", "", "- link [ref=e1]")
+    obs = await backend.execute(ToolCall(id="obs", name="observe"))
+    assert obs.content == "URL: (blank)\nTitle: (none)\nAccessibility Snapshot:\n- link [ref=e1]"
     result = await backend.execute(ToolCall(id="b", name="go_back"))
-    assert result.ok and result.url_after is None
+    assert result.ok
 
 
 async def test_mcp_backend_execute_truncates_long_error(
@@ -184,7 +192,7 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
 
     # 1. Missing 'async with' must raise RuntimeError instead of being swallowed
     with pytest.raises(RuntimeError, match="async with"):
-        await backend.observe()
+        await backend.execute(ToolCall(id="obs", name="observe"))
     with pytest.raises(RuntimeError, match="async with"):
         await backend.execute(click_call)
 
@@ -194,7 +202,7 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(backend, "_call_mcp", raise_broken_pipe)
     with pytest.raises(BrokenPipeError):
-        await backend.observe()
+        await backend.execute(ToolCall(id="obs", name="observe"))
     with pytest.raises(BrokenPipeError):
         await backend.execute(click_call)
 
@@ -210,8 +218,8 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
         raise TimeoutError()
 
     monkeypatch.setattr(backend, "_call_mcp", raise_timeout)
-    obs = await backend.observe()
-    assert "timed out after 15s" in obs.snapshot
+    obs = await backend.execute(ToolCall(id="obs", name="observe"))
+    assert not obs.ok and "timed out after 15s" in obs.content
     res = await backend.execute(click_call)
     assert res.ok is False
     assert "timed out after 15s" in res.content
@@ -224,3 +232,148 @@ async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch)
     res_err = await backend.execute(click_call)
     assert res_err.ok is False
     assert "Invalid params" in res_err.content
+
+
+@pytest.mark.parametrize("status,code", [
+    ("completed", 0), ("failed", 1), ("max_steps", 1), ("interrupted", 130),
+])
+async def test_cli_exit_status(status, code, monkeypatch, capsys) -> None:
+    args = SimpleNamespace(model="fake", max_steps=1, headless=True, task="test", url=None)
+    monkeypatch.setattr("agent_core.config.load_dotenv", lambda: None)
+
+    async def enter(self):
+        return self
+
+    monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
+
+    async def run(self, task):
+        return RunSummary(
+            run_id="test", task=task, model="fake", status=status,
+            final_answer="Login required" if status == "completed" else None,
+        )
+
+    monkeypatch.setattr(Agent, "run", run)
+    assert await cli._run_cli(args) == code
+    output = capsys.readouterr().out
+    assert status in output and "success" not in output
+
+
+@pytest.mark.parametrize("navigation_ok", [True, False])
+async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok):
+    browser = PlaywrightMCPBackend()
+    calls = []
+    pages = iter(["Page A", "Page B"])
+
+    async def request(name, args):
+        calls.append(name)
+        if name == "browser_snapshot":
+            title = next(pages)
+            return True, (
+                f"### Page\n- Page URL: https://test.local/\n- Page Title: {title}\n"
+                f"### Snapshot\n```yaml\n- heading {title} [ref=e1]\n```"
+            )
+        if name == "browser_navigate" and not navigation_ok:
+            return False, "navigation error"
+        return True, "### Page\n- Page URL: https://test.local/"
+
+    monkeypatch.setattr(browser, "_call_mcp", request)
+    llm = FakeLLM([
+        LLMResponse(tool_calls=[
+            ToolCall(id="a", name="goto", arguments={"url": "https://test.local/"}),
+            ToolCall(id="b", name="observe"),
+        ]),
+        LLMResponse(tool_calls=[
+            ToolCall(id="c", name="switch_tab", arguments={"tab_index": 1}),
+            ToolCall(id="d", name="observe"),
+        ]),
+        LLMResponse(tool_calls=[ToolCall(id="e", name="done", arguments={"answer": "OK"})]),
+    ])
+    seen = []
+    agent = Agent(Executor([browser]), llm, runs_dir=tmp_path, on_step=seen.append)
+    summary = await agent.run("Compare pages")
+    assert summary.status == "completed"
+    assert calls == ["browser_navigate", "browser_snapshot", "browser_tabs", "browser_snapshot"]
+    assert seen[0].tool_results[0].ok is navigation_ok
+    assert all(step.latency_ms >= 0 for step in seen)
+    records = [StepRecord.model_validate_json(line) for line in
+               (Path(summary.run_dir) / "trajectory.jsonl").read_text().splitlines()]
+    assert records == seen
+    history = [msg for msg in llm.seen_messages[2] if msg["role"] == "tool"]
+    assert [msg["tool_call_id"] for msg in history] == ["a", "b", "c", "d"]
+    assert [msg["content"] for msg in history] == [
+        r.content for step in records[:2] for r in step.tool_results
+    ]
+    assert "heading Page A" in history[1]["content"]
+    assert "heading Page B" in history[3]["content"]
+
+
+@pytest.mark.parametrize("url,navigate", [(None, False), ("https://test.local", False), ("https://test.local", True)])
+async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, navigate):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("agent_core.config.load_dotenv", lambda: None)
+    calls = []
+
+    async def enter(self):
+        return self
+
+    async def request(self, name, args):
+        calls.append((name, args))
+        return True, "navigation result"
+
+    responses = []
+    if navigate:
+        responses.append(LLMResponse(tool_calls=[ToolCall(id="g", name="goto", arguments={"url": url})]))
+    responses.append(LLMResponse(tool_calls=[ToolCall(id="d", name="done", arguments={"answer": "OK"})]))
+    llm = FakeLLM(responses)
+    monkeypatch.setattr(cli, "LLMClient", lambda **kwargs: llm)
+    monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
+    monkeypatch.setattr(PlaywrightMCPBackend, "_call_mcp", request)
+    args = SimpleNamespace(model="fake", max_steps=2, headless=True, task="read", url=url)
+    assert await cli._run_cli(args) == 0
+    assert calls == ([("browser_navigate", {"url": url})] if navigate else [])
+    system, user = llm.seen_messages[0]
+    assert "observe()" in system["content"]
+    assert user["content"] == "Task: read" + (f"\n\nStarting URL: {url}" if url else "")
+    if navigate:
+        assert llm.seen_messages[1][-1] == {
+            "role": "tool", "tool_call_id": "g", "content": "navigation result",
+        }
+        first = next(tmp_path.rglob("trajectory.jsonl")).read_text().splitlines()[0]
+        assert StepRecord.model_validate_json(first).tool_calls[0].id == "g"
+    assert RunSummary.model_validate_json(next(tmp_path.rglob("summary.json")).read_text()).task == "read"
+
+
+def test_browser_schemas():
+    browser = PlaywrightMCPBackend()
+    tools = Executor([browser]).tools()
+    assert tools[:-1] == browser.tools()
+    functions = {s["function"]["name"]: s["function"]["parameters"] for s in tools}
+    assert set(functions) == {
+        "goto", "observe", "type", "click", "press_key", "scroll", "go_back", "switch_tab", "done",
+    }
+    assert functions["done"]["required"] == ["answer"]
+    assert functions["observe"]["properties"] == {}
+    with pytest.raises(ValidationError):
+        validate_tool_call(ToolCall(id="a", name="observe", arguments={"extra": True}))
+
+
+@pytest.mark.parametrize("submit,ok", [(True, True), (False, True), (True, False)])
+async def test_form_action_never_blocks_observe(monkeypatch, submit, ok):
+    browser = PlaywrightMCPBackend()
+    calls = []
+
+    async def request(name, arguments):
+        calls.append(name)
+        if name == "browser_type":
+            assert arguments["submit"] is submit
+            return ok, "### Page\n- Page URL: https://other.example"
+        return True, "### Snapshot\n```yaml\n- heading Result\n```"
+
+    monkeypatch.setattr(browser, "_call_mcp", request)
+    batch = await Executor([browser]).execute_batch([
+        ToolCall(id="a", name="type", arguments={"ref": "e1", "text": "X", "submit": submit}),
+        ToolCall(id="b", name="observe"),
+    ])
+    assert calls == ["browser_type", "browser_snapshot"]
+    assert batch.results[0].ok is ok
+    assert "heading Result" in batch.results[1].content

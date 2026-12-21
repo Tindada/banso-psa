@@ -6,7 +6,7 @@ from typing import Any
 
 import litellm
 
-from browser_agent.models import LLMResponse, ToolCall, UsageStats
+from agent_core.models import LLMResponse, ToolCall, UsageStats
 
 
 def _parse_tool_call(call: Any) -> ToolCall:

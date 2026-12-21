@@ -1,59 +1,77 @@
-# browser-agent
+# agent-core
 
-A text-only browser agent for the command line. Give it a task in plain language and an optional starting URL. It reads accessibility snapshots, interacts with the page through Playwright MCP, and returns an answer with a trace you can inspect.
+A Python 3.12+ agent loop with pluggable tools. Install the core with `uv sync`. The core does not need MCP, Node.js or a browser.
 
-## Quick Start
+## Add a tool provider
 
-You'll need Python 3.12+, uv, Node.js with `npx`, and access to a model that supports tool calling.
+A provider exposes tool schemas and executes individual calls. The application owns the provider's lifetime. This example runs locally without an API key.
+
+```python
+import asyncio
+from pydantic import BaseModel, ValidationError
+from agent_core import Executor
+from agent_core.models import ToolCall, ToolResult
+from agent_core.tools import tool_schema
+
+
+class EchoArgs(BaseModel):
+    text: str
+
+
+class Echo:
+    def tools(self):
+        return [tool_schema("echo", "Repeat text.", EchoArgs)]
+
+    async def execute(self, call: ToolCall) -> ToolResult:
+        try:
+            text = EchoArgs.model_validate(call.arguments).text
+        except ValidationError as exc:
+            return ToolResult(tool_call_id=call.id, name=call.name, ok=False, content=str(exc))
+        return ToolResult(tool_call_id=call.id, name=call.name, ok=True, content=text)
+
+
+executor = Executor([Echo()])
+call = ToolCall(id="1", name="echo", arguments={"text": "hello"})
+batch = asyncio.run(executor.execute_batch([call]))
+print(batch.results[0].content)
+```
+
+For a full run, configure a tool-capable model and use the same executor.
+
+```python
+from agent_core import Agent
+from agent_core.config import AgentConfig
+from agent_core.llm import LLMClient
+
+cfg = AgentConfig.from_env()
+llm = LLMClient(model=cfg.model, api_key=cfg.api_key, api_base=cfg.api_base)
+summary = asyncio.run(Agent(executor=executor, llm=llm).run("Echo hello"))
+print(summary.final_answer)
+```
+
+[Agent](src/agent_core/agent.py) builds messages from the task and full history. [Executor](src/agent_core/executor.py) routes each call by name, in order. Names must be unique. The built-in `done(answer=...)` finishes the task and skips subsequent calls. Ordinary failures return an error message and the batch continues. A raised exception ends the run and preserves earlier results. Wait for a new turn before making decisions that depend on a tool result.
+
+## Browser plugin
+
+Install Node.js with `npx` and Chrome. Run `uv sync --extra browser` to install the Python MCP client. Copy `.env.example` to `.env` and configure `LLM_MODEL`, `LLM_API_KEY` and optionally `LLM_API_BASE`.
 
 ```bash
-uv sync
-cp .env.example .env
+uv run --extra browser browser-agent "Find the top story and its link" \
+  --url https://news.ycombinator.com --headless
 ```
 
-Set `LLM_MODEL` and `LLM_API_KEY` in `.env`. For a custom endpoint, also set `LLM_API_BASE`.
+The CLI starts Playwright MCP and passes `--url` to the model as a starting URL. Navigation occurs only when the model calls `goto`, so the call and result appear in the trace. Use `--model` to override the configured model and `--max-steps` to change the default of 20. Omit `--headless` for a visible window.
 
-Try a read-only task in a visible browser.
+The model requests snapshots explicitly with `observe()`. It can batch `goto` and `observe`, then use the new element refs on the next turn. All results are replayed, so repeated observations can fill the context window. Each snapshot retains the existing 15,000-character limit.
 
-```bash
-uv run browser-agent "Find the title and link of the top story on Hacker News" \
-  --url https://news.ycombinator.com
-```
+Exit codes are 0 for completion, 1 for failure or the step limit, 2 for argument or configuration errors, and 130 for interruption.
 
-## Architecture
+## Migration and traces
 
-[BrowserAgent](src/browser_agent/core/agent.py) coordinates each step. The model uses the current page and prior actions to decide what to do next.
+- Replace `browser_agent.core.agent.BrowserAgent` with `agent_core.Agent`. Pass an `Executor([provider])` in place of the browser. The CLI name remains `browser-agent`.
+- The browser provider is `agent_core.plugins.browser.mcp_backend.PlaywrightMCPBackend`. Use it inside `async with` and pass browser instructions through `SimpleContextBuilder(system_prompt=..., user_context=...)` as shown in the [CLI](src/agent_core/plugins/browser/cli.py).
+- Each run writes `runs/<run_id>/summary.json` with status, answer or error, duration, usage and cost. In `trajectory.jsonl`, read the `content` of results named `observe` in `tool_results`. New traces omit the former `observation` and `url_after` fields. Existing logs stay unchanged.
 
-```text
-Current page ──┐
-               ├──▶ ContextBuilder ──▶ LLMClient ──▶ Executor ──▶ Browser or final answer
-Run history ───┘
-```
+## Tests
 
-- [Browser](src/browser_agent/browser/) reads the page and performs actions through Playwright MCP.
-- [TraceRun](src/browser_agent/trace/recorder.py) keeps the run history and writes it to disk.
-- [ContextBuilder](src/browser_agent/context/builder.py) turns the task, history, and current page into model messages.
-- [LLMClient](src/browser_agent/llm/client.py) sends messages and tool definitions to the model through LiteLLM.
-- [Executor](src/browser_agent/core/executor.py) runs the requested actions and handles the model's final answer.
-
-## Usage
-
-```bash
-uv run browser-agent "TASK" [--url URL] [--model MODEL] [--max-steps N] [--headless]
-```
-
-| Option | Purpose |
-| --- | --- |
-| `--url` | Open a page before the first step. |
-| `--model` | Override `LLM_MODEL` for this run. |
-| `--max-steps` | Limit the run to a positive number of steps. Defaults to 20. |
-| `--headless` | Run without a visible browser window. |
-
-The CLI prints each step, the final status, and the trace directory. A `completed` run means the agent returned an answer, which may explain why it could not finish the task.
-
-Each run creates two files under `runs/<run_id>/`.
-
-- `summary.json` contains the status, answer or error, duration, token usage, and estimated cost.
-- `trajectory.jsonl` contains one record per step, including the page snapshot, tool calls, and results.
-
-Exit codes are `0` for completion, `1` for failure or the step limit, `2` for argument or configuration errors, and `130` for interruption.
+Run `uv run pytest` for the base installation or `uv run --extra browser pytest` for the full suite. Tests use simulated model responses and browser calls.

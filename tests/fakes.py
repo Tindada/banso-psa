@@ -2,38 +2,28 @@ from __future__ import annotations
 
 from typing import Any
 
-from browser_agent.browser.base import BrowserBackend
-from browser_agent.browser.tools import get_openai_tools
-from browser_agent.llm.client import LLMClient
-from browser_agent.models import LLMResponse, Observation, ToolCall, ToolResult
+from agent_core.llm.client import LLMClient
+from agent_core.models import LLMResponse, ToolCall, ToolResult
 
 
-class FakeBrowser(BrowserBackend):
-    def __init__(self, observations: list[Observation], results: dict[str, ToolResult | BaseException]) -> None:
-        self._observations = list(observations)
-        self._results = results
-        self.executed: list[str] = []
+class FakeProvider:
+    def __init__(self, results=None, name="echo"):
+        self.name = name
+        self.results = results or {}
+        self.executed = []
 
-    async def __aenter__(self) -> FakeBrowser:
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        return None
-
-    def tools(self) -> list[dict[str, Any]]:
-        return get_openai_tools()
-
-    async def observe(self) -> Observation:
-        if self._observations:
-            return self._observations.pop(0)
-        return Observation(url="https://example.com", title="Example", snapshot="- link [ref=e1]")
+    def tools(self):
+        return [{"type": "function", "function": {"name": self.name}}]
 
     async def execute(self, call: ToolCall) -> ToolResult:
         self.executed.append(call.id)
-        result = self._results[call.id]
+        result = self.results.get(call.id)
         if isinstance(result, BaseException):
             raise result
-        return result
+        return result or ToolResult(
+            tool_call_id=call.id, name=call.name, ok=True,
+            content=call.arguments.get("text", "OK"),
+        )
 
 
 class FakeLLM(LLMClient):

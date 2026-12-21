@@ -5,7 +5,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from browser_agent.models import ToolCall
+from agent_core.models import ToolCall
+from agent_core.tools import tool_schema
 
 
 class ToolArgs(BaseModel):
@@ -65,6 +66,10 @@ class ScrollArgs(ToolArgs):
     )
 
 
+class ObserveArgs(ToolArgs):
+    pass
+
+
 class GoBackArgs(ToolArgs):
     pass
 
@@ -77,6 +82,7 @@ class SwitchTabArgs(ToolArgs):
 
 
 TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
+    "observe": ("Read the current URL, title, open tabs and accessibility snapshot.", ObserveArgs),
     "goto": ("Navigate the current browser tab to a URL.", GotoArgs),
     "click": ("Click an interactive element identified by its ref ID.", ClickArgs),
     "type": ("Type text into an input element identified by its ref ID.", TypeArgs),
@@ -85,22 +91,6 @@ TOOL_SPECS: dict[str, tuple[str, type[BaseModel]]] = {
     "go_back": ("Navigate back to the previous page in browser history.", GoBackArgs),
     "switch_tab": ("Switch to another open browser tab by its 0-based index.", SwitchTabArgs),
 }
-
-
-def tool_schema(name: str, description: str, model: type[BaseModel]) -> dict[str, Any]:
-    parameters = model.model_json_schema()
-    parameters.pop("title", None)
-    for prop in parameters.get("properties", {}).values():
-        prop.pop("title", None)
-
-    return {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": parameters,
-        },
-    }
 
 
 def get_openai_tools() -> list[dict[str, Any]]:

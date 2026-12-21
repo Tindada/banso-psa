@@ -10,13 +10,14 @@ from mcp import ClientSession, StdioServerParameters, types as mcp_types
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
 
-from browser_agent.models import Observation, ToolCall, ToolResult
+from agent_core.models import ToolCall, ToolResult
 
-from .base import BrowserBackend
+from .base import Observation
 from .tools import (
     ClickArgs,
     GoBackArgs,
     GotoArgs,
+    ObserveArgs,
     PressKeyArgs,
     ScrollArgs,
     SwitchTabArgs,
@@ -97,8 +98,8 @@ def _extract_text_content(mcp_result: Any) -> str:
     return "\n".join(parts).strip()
 
 
-class PlaywrightMCPBackend(BrowserBackend):
-    """BrowserBackend backed by Microsoft's official @playwright/mcp server over stdio."""
+class PlaywrightMCPBackend:
+    """Browser tools backed by Microsoft's official @playwright/mcp server over stdio."""
 
     def __init__(
         self,
@@ -210,23 +211,6 @@ class PlaywrightMCPBackend(BrowserBackend):
     def tools(self) -> list[dict[str, Any]]:
         return get_openai_tools()
 
-    async def observe(self) -> Observation:
-        try:
-            ok, text = await self._call_mcp("browser_snapshot", {})
-        except TimeoutError:
-            return Observation(
-                snapshot=f"[Failed to capture snapshot: timed out after {self.tool_timeout:.0f}s]"
-            )
-        except MCPError as exc:
-            if exc.code == mcp_types.CONNECTION_CLOSED:
-                raise
-            return Observation(
-                snapshot=f"[Failed to capture snapshot ({exc.code}): {exc.message}]"
-            )
-        if not ok:
-            return Observation(snapshot=f"[Failed to capture snapshot: {text}]")
-        return self._parse_observation(text)
-
     async def execute(self, call: ToolCall) -> ToolResult:
         def failure(message: str) -> ToolResult:
             return ToolResult(tool_call_id=call.id, name=call.name, ok=False, content=message)
@@ -252,6 +236,12 @@ class PlaywrightMCPBackend(BrowserBackend):
                 message = message[:MAX_ERROR_CHARS] + "\n... [Error truncated]"
             return failure(message)
 
+        if isinstance(parsed, ObserveArgs):
+            return ToolResult(
+                tool_call_id=call.id, name=call.name, ok=True,
+                content=self._parse_observation(raw_text).render(),
+            )
+
         url, title = _extract_page_meta(_split_sections(raw_text).get("page", ""))
         if url:
             scroll_match = _SCROLL_RESULT_RE.search(raw_text) if isinstance(parsed, ScrollArgs) else None
@@ -265,11 +255,12 @@ class PlaywrightMCPBackend(BrowserBackend):
             name=call.name,
             ok=True,
             content=content,
-            url_after=url or None,
         )
 
     @staticmethod
     def _translate(parsed: Any) -> tuple[str, dict[str, Any]]:
+        if isinstance(parsed, ObserveArgs):
+            return "browser_snapshot", {}
         if isinstance(parsed, GotoArgs):
             return "browser_navigate", {"url": parsed.url}
         if isinstance(parsed, ClickArgs):

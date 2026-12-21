@@ -7,9 +7,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from browser_agent.models import (
+from agent_core.models import (
     LLMResponse,
-    Observation,
     RunStatus,
     RunSummary,
     StepRecord,
@@ -24,9 +23,6 @@ class StepSpan:
         self.run = run
         self.record = StepRecord(step=step_idx)
         self._start = 0.0
-
-    def record_observation(self, obs: Observation) -> None:
-        self.record.observation = obs
 
     def record_llm(self, response: LLMResponse) -> None:
         self.record.assistant_content = response.content

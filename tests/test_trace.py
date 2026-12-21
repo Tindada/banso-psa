@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from browser_agent.trace import TraceRun
-from browser_agent.models import LLMResponse, StepRecord, UsageStats
+from agent_core.trace import TraceRun
+from agent_core.models import LLMResponse, StepRecord, UsageStats
 
 
 async def test_history_commit_and_cancellation(tmp_path: Path) -> None:

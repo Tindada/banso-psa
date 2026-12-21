@@ -6,15 +6,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-class Observation(BaseModel):
-    url: str = ""
-    title: str = ""
-    snapshot: str = ""
-    raw_length: int = 0
-    truncated: bool = False
-    tabs: list[str] = Field(default_factory=list)
-
-
 class ToolCall(BaseModel):
     id: str = Field(min_length=1)
     name: str
@@ -28,7 +19,6 @@ class ToolResult(BaseModel):
     name: str
     ok: bool
     content: str
-    url_after: str | None = None
     skipped: bool = False
 
 
@@ -52,7 +42,6 @@ class StepRecord(BaseModel):
     timestamp: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
-    observation: Observation | None = None
     assistant_content: str | None = None
     reasoning_content: str | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)

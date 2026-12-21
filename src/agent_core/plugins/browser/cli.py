@@ -4,16 +4,20 @@ import argparse
 import asyncio
 import sys
 
-from browser_agent.browser.mcp_backend import PlaywrightMCPBackend
-from browser_agent.config import AgentConfig
-from browser_agent.core.agent import DEFAULT_MAX_STEPS, BrowserAgent
-from browser_agent.llm.client import LLMClient
-from browser_agent.models import StepRecord
+from agent_core.agent import DEFAULT_MAX_STEPS, Agent
+from agent_core.config import AgentConfig
+from agent_core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
+from agent_core.executor import Executor
+from agent_core.llm.client import LLMClient
+from agent_core.models import StepRecord
+
+BROWSER_PROMPT = """If a starting URL is provided, navigate to it first.
+Use observe() to inspect the page.
+Only use element refs from the latest snapshot."""
 
 
 def _print_step(step: StepRecord) -> None:
-    url = step.observation.url if step.observation else ""
-    print(f"\n[Step {step.step}] {url or '(blank)'}")
+    print(f"\n[Step {step.step}]")
     if step.assistant_content:
         print(f"  Thought: {step.assistant_content.strip()}")
     for tc, tr in zip(step.tool_calls, step.tool_results):
@@ -28,6 +32,14 @@ def _print_step(step: StepRecord) -> None:
 
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
+        from .mcp_backend import PlaywrightMCPBackend
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp":
+            raise
+        print("Browser tools require MCP. Run: uv sync --extra browser", file=sys.stderr)
+        return 2
+
+    try:
         cfg = AgentConfig.from_env(model=args.model)
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
@@ -37,13 +49,17 @@ async def _run_cli(args: argparse.Namespace) -> int:
 
     print(f"Starting browser ({'headless' if args.headless else 'headed'})...", flush=True)
     async with PlaywrightMCPBackend(headless=args.headless) as browser:
-        agent = BrowserAgent(
-            browser=browser,
+        agent = Agent(
+            executor=Executor([browser]),
+            context_builder=SimpleContextBuilder(
+                system_prompt=f"{SYSTEM_PROMPT}\n{BROWSER_PROMPT}",
+                user_context=f"Starting URL: {args.url}" if args.url else "",
+            ),
             llm=llm,
             max_steps=args.max_steps,
             on_step=_print_step,
         )
-        summary = await agent.run(task=args.task, start_url=args.url)
+        summary = await agent.run(task=args.task)
 
     print("\n" + "=" * 60)
     print(f"Status : {summary.status}")
@@ -75,7 +91,7 @@ def main() -> None:
         description="Minimal pure-text Browser Agent powered by @playwright/mcp and LiteLLM.",
     )
     parser.add_argument("task", help="Natural language task for the browser agent.")
-    parser.add_argument("--url", help="Optional starting URL.")
+    parser.add_argument("--url", help="Ask the model to navigate to this URL first.")
     parser.add_argument("--model", help="LiteLLM model name (overrides LLM_MODEL in .env).")
     parser.add_argument(
         "--max-steps", type=_positive_int, default=DEFAULT_MAX_STEPS,
