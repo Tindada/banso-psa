@@ -1,7 +1,5 @@
-from __future__ import annotations
-
 from types import SimpleNamespace
-from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -9,82 +7,56 @@ from pydantic import ValidationError
 from agent_core.llm.client import LLMClient
 
 
-async def test_llm_client_tool_call_parsing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_raw = SimpleNamespace(
-        choices=[
-            SimpleNamespace(
-                message=SimpleNamespace(
-                    content="Testing edge cases",
-                    reasoning_content=None,
-                    tool_calls=[
-                        SimpleNamespace(
-                            id="c_blank",
-                            function=SimpleNamespace(name="go_back", arguments="   \n"),
-                        ),
-                        SimpleNamespace(
-                            id="c_bad",
-                            function=SimpleNamespace(name="goto", arguments='{"url": "https://a.com'),
-                        ),
-                        SimpleNamespace(
-                            id="c_list",
-                            function=SimpleNamespace(name="click", arguments='["e1"]'),
-                        ),
-                        SimpleNamespace(
-                            id="c_valid",
-                            function=SimpleNamespace(name="click", arguments='{"ref":  "e1"}'),
-                        ),
-                    ],
-                )
-            )
-        ],
-        usage=SimpleNamespace(
-            prompt_tokens=10,
-            completion_tokens=5,
-            prompt_tokens_details=SimpleNamespace(cached_tokens=7),
-        ),
-    )
+def tool_call(call_id, name, arguments):
+    return SimpleNamespace(id=call_id, function=SimpleNamespace(name=name, arguments=arguments))
 
-    async def fake_acompletion(**_: Any) -> Any:
-        return fake_raw
 
-    monkeypatch.setattr("agent_core.llm.client.litellm.acompletion", fake_acompletion)
-    monkeypatch.setattr("agent_core.llm.client.litellm.completion_cost", lambda **_: 0.0)
+@pytest.fixture
+def complete(monkeypatch):
+    async def run(*calls):
+        message = SimpleNamespace(content="Testing", tool_calls=calls)
+        raw = SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=SimpleNamespace(
+                prompt_tokens=10,
+                completion_tokens=5,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=7),
+            ),
+        )
+        monkeypatch.setattr("agent_core.llm.client.litellm.acompletion", AsyncMock(return_value=raw))
+        monkeypatch.setattr("agent_core.llm.client.litellm.completion_cost", lambda **_: 0.0)
+        return await LLMClient(model="deepseek/deepseek-flash").complete(messages=[], tools=[])
 
-    client = LLMClient(model="deepseek/deepseek-flash")
-    resp = await client.complete(messages=[], tools=[])
-    assert len(resp.tool_calls) == 4
-    valid = resp.tool_calls[3]
-    assert valid.arguments == {"ref": "e1"}
-    assert valid.raw_arguments == '{"ref":  "e1"}'
-    assert valid.parse_error is None
-    assert resp.usage.cached_tokens == 7
+    return run
 
-    # 1. Whitespace-only arguments -> {}
-    tc0 = resp.tool_calls[0]
-    assert tc0.id == "c_blank"
-    assert tc0.arguments == {}
-    assert tc0.raw_arguments == "{}"
-    assert tc0.parse_error is None
 
-    # 2. Malformed JSON -> explicit parse_error, safe raw_arguments="{}"
-    tc1 = resp.tool_calls[1]
-    assert tc1.id == "c_bad"
-    assert tc1.arguments == {}
-    assert tc1.raw_arguments == "{}"
-    assert tc1.parse_error is not None
-    assert "Malformed JSON arguments" in tc1.parse_error
+async def test_llm_usage(complete):
+    usage = (await complete()).usage
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.cached_tokens) == (10, 5, 7)
 
-    # 3. Non-dict JSON -> explicit parse_error
-    tc2 = resp.tool_calls[2]
-    assert tc2.id == "c_list"
-    assert tc2.arguments == {}
-    assert tc2.raw_arguments == "{}"
-    assert tc2.parse_error is not None
-    assert "JSON object" in tc2.parse_error
 
-    # 4. Missing tool_call id rejected by ToolCall Pydantic validation
-    fake_raw.choices[0].message.tool_calls[0].id = ""
-    with pytest.raises(ValidationError):
-        await client.complete(messages=[], tools=[])
+async def test_llm_preserves_tool_order_and_valid_arguments(complete):
+    raw = '{"ref":  "e1"}'
+    response = await complete(tool_call("a", "go_back", "   \n"), tool_call("b", "click", raw))
+    blank, valid = response.tool_calls
+    assert blank.id == "a" and blank.arguments == {} and blank.raw_arguments == "{}"
+    assert valid.id == "b" and valid.arguments == {"ref": "e1"} and valid.raw_arguments == raw
+    assert blank.parse_error is None and valid.parse_error is None
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ('{"url": "https://a.com', "Malformed JSON arguments"),
+    ('["e1"]', "JSON object"),
+])
+async def test_llm_replaces_invalid_arguments_for_replay(complete, raw, expected):
+    response = await complete(tool_call("bad", "click", raw), tool_call("next", "go_back", "{}"))
+    invalid, following = response.tool_calls
+    assert invalid.id == "bad" and invalid.arguments == {} and invalid.raw_arguments == "{}"
+    assert invalid.parse_error and expected in invalid.parse_error
+    assert following.id == "next" and following.parse_error is None
+
+
+async def test_llm_rejects_empty_tool_call_id(complete):
+    with pytest.raises(ValidationError) as exc:
+        await complete(tool_call("", "go_back", "{}"))
+    assert exc.value.errors()[0]["loc"] == ("id",)

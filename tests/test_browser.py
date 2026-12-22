@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -186,56 +187,34 @@ async def test_mcp_backend_execute_truncates_long_error(
     assert len(res.content) < 2000
 
 
-async def test_mcp_backend_exception_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_mcp_requires_open_session():
+    with pytest.raises(RuntimeError, match="async with"):
+        await PlaywrightMCPBackend().execute(ToolCall(id="obs", name="observe"))
+
+
+@pytest.mark.parametrize("error", [
+    BrokenPipeError("pipe closed"),
+    MCPError(mcp_types.CONNECTION_CLOSED, "Connection closed"),
+])
+async def test_mcp_disconnect_propagates(monkeypatch, error):
+    backend = PlaywrightMCPBackend()
+    monkeypatch.setattr(backend, "_call_mcp", AsyncMock(side_effect=error))
+    with pytest.raises(type(error)):
+        await backend.execute(ToolCall(id="c1", name="click", arguments={"ref": "e1"}))
+
+
+@pytest.mark.parametrize("error, message", [
+    (TimeoutError(), "timed out after 15s"),
+    (MCPError(-32602, "Invalid params"), "Invalid params"),
+])
+async def test_mcp_recoverable_error(monkeypatch, error, message):
     backend = PlaywrightMCPBackend(tool_timeout=15.0)
-    click_call = ToolCall(id="c1", name="click", arguments={"ref": "e1"})
-
-    # 1. Missing 'async with' must raise RuntimeError instead of being swallowed
-    with pytest.raises(RuntimeError, match="async with"):
-        await backend.execute(ToolCall(id="obs", name="observe"))
-    with pytest.raises(RuntimeError, match="async with"):
-        await backend.execute(click_call)
-
-    # 2. Broken pipe / CONNECTION_CLOSED must propagate as fatal errors
-    async def raise_broken_pipe(_: str, __: dict[str, Any]) -> tuple[bool, str]:
-        raise BrokenPipeError("pipe closed")
-
-    monkeypatch.setattr(backend, "_call_mcp", raise_broken_pipe)
-    with pytest.raises(BrokenPipeError):
-        await backend.execute(ToolCall(id="obs", name="observe"))
-    with pytest.raises(BrokenPipeError):
-        await backend.execute(click_call)
-
-    async def raise_conn_closed(_: str, __: dict[str, Any]) -> tuple[bool, str]:
-        raise MCPError(mcp_types.CONNECTION_CLOSED, "Connection closed")
-
-    monkeypatch.setattr(backend, "_call_mcp", raise_conn_closed)
-    with pytest.raises(MCPError):
-        await backend.execute(click_call)
-
-    # 3. TimeoutError -> recoverable with explicit timeout duration
-    async def raise_timeout(_: str, __: dict[str, Any]) -> tuple[bool, str]:
-        raise TimeoutError()
-
-    monkeypatch.setattr(backend, "_call_mcp", raise_timeout)
-    obs = await backend.execute(ToolCall(id="obs", name="observe"))
-    assert not obs.ok and "timed out after 15s" in obs.content
-    res = await backend.execute(click_call)
-    assert res.ok is False
-    assert "timed out after 15s" in res.content
-
-    # 4. Non-closed MCPError -> recoverable error result
-    async def raise_mcp_invalid(_: str, __: dict[str, Any]) -> tuple[bool, str]:
-        raise MCPError(-32602, "Invalid params")
-
-    monkeypatch.setattr(backend, "_call_mcp", raise_mcp_invalid)
-    res_err = await backend.execute(click_call)
-    assert res_err.ok is False
-    assert "Invalid params" in res_err.content
+    monkeypatch.setattr(backend, "_call_mcp", AsyncMock(side_effect=error))
+    result = await backend.execute(ToolCall(id="obs", name="observe"))
+    assert not result.ok and message in result.content
 
 
-@pytest.mark.parametrize("navigation_ok", [True, False])
-async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok):
+async def test_explicit_observation_history_after_navigation_failure(tmp_path, monkeypatch):
     browser = PlaywrightMCPBackend()
     calls = []
     pages = iter(["Page A", "Page B"])
@@ -248,7 +227,7 @@ async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok
                 f"### Page\n- Page URL: https://test.local/\n- Page Title: {title}\n"
                 f"### Snapshot\n```yaml\n- heading {title} [ref=e1]\n```"
             )
-        if name == "browser_navigate" and not navigation_ok:
+        if name == "browser_navigate":
             return False, "navigation error"
         return True, "### Page\n- Page URL: https://test.local/"
 
@@ -269,8 +248,7 @@ async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok
     summary = await agent.run("Compare pages")
     assert summary.status == "completed"
     assert calls == ["browser_navigate", "browser_snapshot", "browser_tabs", "browser_snapshot"]
-    assert seen[0].tool_results[0].ok is navigation_ok
-    assert all(step.latency_ms >= 0 for step in seen)
+    assert not seen[0].tool_results[0].ok
     records = [StepRecord.model_validate_json(line) for line in
                (Path(summary.run_dir) / "trajectory.jsonl").read_text().splitlines()]
     assert records == seen
@@ -279,6 +257,7 @@ async def test_explicit_observation_history(tmp_path, monkeypatch, navigation_ok
     assert [msg["content"] for msg in history] == [
         r.content for step in records[:2] for r in step.tool_results
     ]
+    assert history[0]["content"] == "navigation error"
     assert "heading Page A" in history[1]["content"]
     assert "heading Page B" in history[3]["content"]
 

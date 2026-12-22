@@ -78,11 +78,15 @@ async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     async with DeepSeekSDK("secret") as sdk:
         async with MontyRuntime.open({"search": sdk.search, "fetch": sdk.fetch}) as runtime:
-            for code in [
-                'await search("topic", need_content=True)', 'await search("x", 51)',
-                'await fetch("file:///tmp")', 'await search("timeout")', 'await search("error")',
+            for code, expected in [
+                ('await search("topic", need_content=True)', "unexpected keyword argument"),
+                ('await search("x", 51)', "count must be an integer"),
+                ('await fetch("file:///tmp")', "Expected an HTTP(S) URL"),
+                ('await search("timeout")', "search request failed or timed out"),
+                ('await search("error")', "search failed (HTTP 403)"),
             ]:
                 ok, output = await runtime.execute(code)
-                assert not ok and output.content and "secret" not in output.content
+                assert not ok and expected in output.content, code
+                assert "secret" not in output.content
             ok, output = await runtime.execute('print(await search("none"))')
             assert ok and output.content == "[]\n"

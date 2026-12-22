@@ -13,19 +13,27 @@ from agent_core.models import LLMResponse, StepRecord, ToolCall, ToolResult, Usa
 from .fakes import FakeProvider, FakeLLM
 
 
-@pytest.mark.parametrize("content", ["OK", "", None])
-async def test_first_tool_free_reply_finishes(tmp_path, content):
-    llm = FakeLLM([LLMResponse(content=content, usage=UsageStats(completion_tokens=7))])
+async def test_first_tool_free_reply_finishes(tmp_path):
+    llm = FakeLLM([LLMResponse(content="OK", usage=UsageStats(completion_tokens=7))])
     seen = []
     agent = Agent(Executor([]), llm, max_steps=1, runs_dir=tmp_path, on_step=seen.append)
     summary = await agent.run("Reply")
     assert summary.status == "completed" and summary.steps == 1
-    assert summary.final_answer == (content or "")
+    assert summary.final_answer == "OK"
     assert summary.total_completion_tokens == 7
     record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
     assert seen == [record]
-    assert record.assistant_content == content
+    assert record.assistant_content == "OK"
     assert record.tool_calls == record.tool_results == []
+
+
+@pytest.mark.parametrize("content", ["", None])
+async def test_empty_reply_preserves_original_content(tmp_path, content):
+    llm = FakeLLM([LLMResponse(content=content)])
+    summary = await Agent(Executor([]), llm, max_steps=1, runs_dir=tmp_path).run("Reply")
+    assert summary.status == "completed" and summary.final_answer == ""
+    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
+    assert record.assistant_content == content
 
 
 async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -> None:
@@ -45,11 +53,13 @@ async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -
     assert summary_json["status"] == "failed"
 
 
-async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> None:
-    llm = FakeLLM([LLMResponse(content="OK")])
-
+def test_rejects_zero_max_steps(tmp_path):
     with pytest.raises(ValueError, match="max_steps"):
-        Agent(executor=Executor([]), llm=llm, max_steps=0, runs_dir=tmp_path)
+        Agent(Executor([]), FakeLLM([]), max_steps=0, runs_dir=tmp_path)
+
+
+async def test_on_step_error_isolation(tmp_path, capsys):
+    llm = FakeLLM([LLMResponse(content="OK")])
 
     def broken_callback(_: StepRecord) -> None:
         raise RuntimeError("UI print failed")
@@ -62,6 +72,7 @@ async def test_max_steps_guard_and_on_step_error_isolation(tmp_path: Path) -> No
         on_step=broken_callback,
     )
     summary = await agent.run("Test callback isolation")
+    assert "UI print failed" in capsys.readouterr().err
     assert summary.status == "completed"
     assert summary.final_answer == "OK"
 

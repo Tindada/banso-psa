@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from agent_core.trace import TraceRun
 from agent_core.models import LLMResponse, StepRecord, UsageStats
+
+
+async def test_step_latency_in_milliseconds(tmp_path, monkeypatch):
+    now = 10.0
+    monkeypatch.setattr("agent_core.trace.recorder.time", SimpleNamespace(perf_counter=lambda: now))
+    async with TraceRun("test", "fake", tmp_path, swallow_errors=False) as run:
+        now += 1
+        async with run.step(1):
+            now += 0.125
+    assert run.history[0].latency_ms == 125
 
 
 async def test_history_commit_and_cancellation(tmp_path: Path) -> None:
