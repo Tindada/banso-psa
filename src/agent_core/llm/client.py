@@ -8,6 +8,8 @@ import litellm
 
 from agent_core.models import LLMResponse, ToolCall, UsageStats
 
+litellm.suppress_debug_info = True
+
 
 def _parse_tool_call(call: Any) -> ToolCall:
     """Keep valid arguments verbatim and replay invalid ones as a safe JSON object."""
