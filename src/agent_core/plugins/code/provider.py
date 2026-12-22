@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field, ValidationError
 from agent_core.models import ToolCall, ToolResult
 from agent_core.tools import tool_schema
 
-from .runtime import MontyRuntime
+from .runtime import EXEC_TIMEOUT, SDK_TIMEOUT, MontyRuntime
 
 EXEC_DESCRIPTION = (
     "Execute Python code in a persistent Monty environment. "
@@ -15,7 +15,9 @@ EXEC_DESCRIPTION = (
     "Top-level await and asyncio.gather() are supported. "
     "Network access is only available through the provided SDK. "
     "Output is truncated at 15,000 characters per call. "
-    "Each call has a 60-second timeout, including SDK calls."
+    f"Async SDK calls share a {SDK_TIMEOUT}-second deadline from the start of each exec. "
+    "Exceeding it raises TimeoutError and preserves session state. "
+    f"Each exec has a hard timeout of {EXEC_TIMEOUT} seconds."
 )
 
 

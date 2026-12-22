@@ -3,11 +3,39 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
+from inspect import iscoroutinefunction
 
 from pydantic_monty import AsyncMonty, AsyncMontySession, MontyRuntimeError, MontySyntaxError
 
 MAX_OUTPUT = 15_000
+SDK_TIMEOUT = 60
+EXEC_TIMEOUT = 180
 TRUNCATED = "\n[Output truncated. Print a smaller slice.]"
+
+
+def _timed_functions(functions: Mapping[str, Callable]) -> dict[str, Callable]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SDK_TIMEOUT
+
+    def wrap(func: Callable) -> Callable:
+        if not iscoroutinefunction(func):
+            return func
+
+        async def wrapped(*args, **kwargs):
+            if loop.time() >= deadline:
+                raise TimeoutError("SDK time budget exhausted")
+            timeout = asyncio.timeout_at(deadline)
+            try:
+                async with timeout:
+                    return await func(*args, **kwargs)
+            except TimeoutError:
+                if timeout.expired():
+                    raise TimeoutError("SDK time budget exhausted") from None
+                raise
+
+        return wrapped
+
+    return {name: wrap(func) for name, func in functions.items()}
 
 
 class Output:
@@ -52,10 +80,10 @@ class MontyRuntime:
     async def execute(self, code: str) -> tuple[bool, Output]:
         output = Output()
         try:
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(EXEC_TIMEOUT):
                 await self.session.feed_run(
                     code,
-                    external_lookup=self.functions,
+                    external_lookup=_timed_functions(self.functions),
                     print_callback=output.capture,
                 )
         except (MontySyntaxError, MontyRuntimeError) as exc:
@@ -64,5 +92,5 @@ class MontyRuntime:
             return False, output
         except TimeoutError as exc:
             # Cancelling a feed can invalidate the session.
-            raise RuntimeError("Monty execution exceeded 60 seconds") from exc
+            raise RuntimeError(f"Monty execution exceeded {EXEC_TIMEOUT} seconds") from exc
         return True, output

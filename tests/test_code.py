@@ -8,6 +8,7 @@ pytest.importorskip("pydantic_monty")
 from agent_core.agent import Agent
 from agent_core.executor import Executor
 from agent_core.models import LLMResponse, ToolCall
+from agent_core.plugins.code import runtime as code_runtime
 from agent_core.plugins.code.provider import CodeToolProvider
 from agent_core.plugins.code.runtime import MAX_OUTPUT, MontyRuntime
 
@@ -79,6 +80,58 @@ async def test_recoverable_errors_and_permissions():
         assert [r.ok for r in batch.results] == [False] * 4 + [True]
         assert "MemoryError" in batch.results[3].content
         assert batch.results[-1].content == "42\n"
+
+
+async def test_sdk_deadline_shared_across_functions_and_reset_per_exec(monkeypatch):
+    monkeypatch.setattr(code_runtime, "SDK_TIMEOUT", 0.3)
+
+    async def search():
+        await asyncio.sleep(0.18)
+        return "saved"
+
+    async def fetch():
+        await asyncio.sleep(0.18)
+        return "new"
+
+    async with MontyRuntime.open({"search": search, "fetch": fetch}) as runtime:
+        ok, output = await runtime.execute("hit = await search()\nprint(await fetch())")
+        assert not ok and "TimeoutError: SDK time budget exhausted" in output.content
+        ok, output = await runtime.execute("print(hit, await fetch())")
+        assert ok and output.content == "saved new\n"
+
+
+async def test_expired_budget_prevents_retries(monkeypatch):
+    monkeypatch.setattr(code_runtime, "SDK_TIMEOUT", 0.1)
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        await asyncio.sleep(5)
+
+    async with MontyRuntime.open({"fetch": fetch}) as runtime:
+        ok, output = await runtime.execute(
+            "for i in range(4):\n"
+            "    try:\n"
+            "        await fetch()\n"
+            "    except TimeoutError:\n"
+            "        print(i)"
+        )
+        assert ok and output.content == "0\n1\n2\n3\n"
+        assert len(calls) == 1
+
+
+async def test_hard_timeout_stops_batch(monkeypatch):
+    monkeypatch.setattr(code_runtime, "EXEC_TIMEOUT", 0.1)
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    async with MontyRuntime.open({"slow": slow}) as runtime:
+        executor = Executor([CodeToolProvider(runtime)])
+        batch = await executor.execute_batch([call("await slow()"), call("print(1)", "2")])
+        assert isinstance(batch.error, RuntimeError)
+        assert "Monty execution exceeded" in str(batch.error)
+        assert not batch.results
 
 
 async def test_session_loss_stops_run(tmp_path):
