@@ -1,25 +1,13 @@
 """Direct HTTP downloads, isolated from the DeepSeek API client."""
 
 import asyncio
-import socket
-from ipaddress import ip_address
+import os
 
 import aiohttp
 from yarl import URL
 
 MAX_BYTES = 5_000_000
 MAX_REDIRECTS = 5
-
-
-def _public_socket(addr_info):
-    # Check the exact numeric address aiohttp will connect to, including DNS results.
-    family, kind, proto, _, address = addr_info
-    ip = ip_address(address[0])
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    if not ip.is_global or ip.is_multicast or ip.is_reserved:
-        raise ValueError("Only public IP addresses are allowed")
-    return socket.socket(family, kind, proto)
 
 
 def _validate(url: URL) -> None:
@@ -36,10 +24,13 @@ class HttpSDK:
 
     async def __aenter__(self) -> "HttpSDK":
         self._client = aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(socket_factory=_public_socket),
             cookie_jar=aiohttp.DummyCookieJar(),
             trust_env=False,
         )
+        self._proxies = {
+            "http": os.getenv("HTTP_PROXY") or None,
+            "https": os.getenv("HTTPS_PROXY") or None,
+        }
         return self
 
     async def __aexit__(self, *args) -> None:
@@ -60,7 +51,9 @@ class HttpSDK:
     async def _download(self, target: URL) -> dict:
         for _ in range(MAX_REDIRECTS + 1):
             _validate(target)
-            async with self._client.get(target, allow_redirects=False) as response:
+            async with self._client.get(
+                target, proxy=self._proxies[target.scheme], allow_redirects=False
+            ) as response:
                 location = response.headers.get("Location")
                 if location and response.status in {301, 302, 303, 307, 308}:
                     target = target.join(URL(location))

@@ -12,9 +12,11 @@ from agent_core.plugins.code.sdk import http
 
 def mock_download(monkeypatch, *responses):
     replies = iter(responses)
+    proxies = []
 
     @asynccontextmanager
-    async def get(self, url, *, allow_redirects):
+    async def get(self, url, *, proxy, allow_redirects):
+        proxies.append(proxy)
         assert not allow_redirects
         status, headers, chunks = next(replies)
 
@@ -28,6 +30,7 @@ def mock_download(monkeypatch, *responses):
         )
 
     monkeypatch.setattr(aiohttp.ClientSession, "get", get)
+    return proxies
 
 
 async def test_binary_download_across_execs(monkeypatch):
@@ -62,11 +65,29 @@ async def test_redirect_status_and_download_limit(monkeypatch):
             await sdk.get("https://example.org/bad")
 
 
-@pytest.mark.parametrize("url", [
-    "http://127.0.0.1", "http://[::1]", "http://[::ffff:127.0.0.1]",
-    "http://169.254.169.254", "http://10.0.0.1", "file:///private", "https://user:pass@example.org",
-])
-async def test_get_blocks_nonpublic_targets(url):
+async def test_proxy_follows_redirect_scheme(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://localhost:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://localhost:8081")
+    proxies = mock_download(monkeypatch,
+        (301, {"Location": "https://example.org/"}, []),
+        (200, {}, []),
+    )
     async with http.HttpSDK() as sdk:
-        with pytest.raises(ValueError, match="public IP|HTTP"):
+        await sdk.get("http://example.org/")
+    assert proxies == ["http://localhost:8080", "http://localhost:8081"]
+
+
+async def test_direct_without_matching_proxy(monkeypatch):
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://localhost:8080")
+    proxies = mock_download(monkeypatch, (200, {}, []))
+    async with http.HttpSDK() as sdk:
+        await sdk.get("https://example.org/")
+    assert proxies == [None]
+
+
+@pytest.mark.parametrize("url", ["file:///private", "https://user:pass@example.org"])
+async def test_get_rejects_invalid_urls(url):
+    async with http.HttpSDK() as sdk:
+        with pytest.raises(ValueError, match="HTTP"):
             await sdk.get(url)

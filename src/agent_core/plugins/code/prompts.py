@@ -34,7 +34,7 @@ class HttpResponse(TypedDict):
     content: bytes
 
 async def get(url: str) -> HttpResponse:
-    """Download up to 5 MB from a public HTTP(S) URL, including raw HTML and binary files.
+    """Download up to 5 MB from an HTTP(S) URL, including raw HTML and binary files.
     Decode text with response["content"].decode("utf-8", errors="replace").
     """
     ...
