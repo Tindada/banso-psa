@@ -69,16 +69,52 @@ async def test_output_budget_per_exec():
         assert tail.meta == {"output_chars": 4, "truncated": False}
 
 
+async def test_files_persist_only_within_a_run():
+    async with MontyRuntime.open() as runtime:
+        ok, output = await runtime.execute(
+            'from pathlib import Path\nPath("page.md").write_text("saved")'
+        )
+        assert ok and output.content == ""
+        ok, output = await runtime.execute('print(open("/page.md").read())')
+        assert ok and output.content == "saved\n"
+
+    async with MontyRuntime.open() as other:
+        ok, output = await other.execute('from pathlib import Path\nprint(Path("/page.md").exists())')
+        assert ok and output.content == "False\n"
+
+
+async def test_file_quota_is_shared_and_recoverable(monkeypatch):
+    monkeypatch.setattr(code_runtime, "MAX_FILE_BYTES", 5)
+    async with MontyRuntime.open() as runtime:
+        ok, _ = await runtime.execute('from pathlib import Path\nPath("a").write_text("1234")')
+        assert ok
+        ok, output = await runtime.execute('Path("b").write_text("56")')
+        assert not ok and "OSError" in output.content
+        ok, output = await runtime.execute('print(Path("a").read_text())')
+        assert ok and output.content == "1234\n"
+
+
+async def test_host_files_and_environment_are_private(tmp_path, monkeypatch):
+    host_file = tmp_path / "host.txt"
+    host_file.write_text("private")
+    monkeypatch.setenv("MONTY_HOST_ONLY", "private")
+    async with MontyRuntime.open() as runtime:
+        ok, output = await runtime.execute(f'open({str(host_file)!r}).read()')
+        assert not ok and "FileNotFoundError" in output.content
+        ok, output = await runtime.execute('import os\nprint(os.getenv("MONTY_HOST_ONLY"))')
+        assert ok and output.content == "None\n"
+
+
 async def test_recoverable_errors_and_permissions():
     async with MontyRuntime.open() as runtime:
         calls = [call(code, str(i)) for i, code in enumerate([
-            'def !', 'open("example.txt").read()', 'import socket',
+            'def !', 'import socket',
             'len("a" * 80000000)', 'print(42)',
         ])]
         batch = await Executor([CodeToolProvider(runtime)]).execute_batch(calls)
         assert batch.error is None
-        assert [r.ok for r in batch.results] == [False] * 4 + [True]
-        assert "MemoryError" in batch.results[3].content
+        assert [r.ok for r in batch.results] == [False] * 3 + [True]
+        assert "MemoryError" in batch.results[2].content
         assert batch.results[-1].content == "42\n"
 
 

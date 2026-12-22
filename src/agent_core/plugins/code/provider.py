@@ -3,11 +3,13 @@ from pydantic import BaseModel, Field, ValidationError
 from agent_core.models import ToolCall, ToolResult
 from agent_core.tools import tool_schema
 
-from .runtime import EXEC_TIMEOUT, SDK_TIMEOUT, MontyRuntime
+from .runtime import EXEC_TIMEOUT, MAX_FILE_BYTES, SDK_TIMEOUT, MontyRuntime
 
 EXEC_DESCRIPTION = (
     "Execute Python code in a persistent Monty environment. "
-    "Variables and functions persist across calls.\n\n"
+    "Variables, functions and files persist across calls within this task. "
+    "Use open() or pathlib.Path to read and write files in a private in-memory filesystem "
+    f"({MAX_FILE_BYTES // 1_000_000} MB total). The working directory is /.\n\n"
     "Use Python to inspect, filter, transform and aggregate stored data. "
     "Use print() to bring selected data into your conversation context. "
     "Other intermediate values stay in the Python environment. "

@@ -5,9 +5,10 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from inspect import iscoroutinefunction
 
-from pydantic_monty import AsyncMonty, AsyncMontySession, MontyRuntimeError, MontySyntaxError
+from pydantic_monty import AsyncMonty, AsyncMontySession, MontyRuntimeError, MontySyntaxError, OSAccess
 
 MAX_OUTPUT = 15_000
+MAX_FILE_BYTES = 50_000_000
 SDK_TIMEOUT = 60
 EXEC_TIMEOUT = 180
 TRUNCATED = "\n[Output truncated. Print a smaller slice.]"
@@ -61,6 +62,7 @@ class MontyRuntime:
     def __init__(self, session: AsyncMontySession, functions: Mapping[str, Callable]):
         self.session = session
         self.functions = functions
+        self.fs = OSAccess(max_total_file_bytes=MAX_FILE_BYTES)
 
     @classmethod
     @asynccontextmanager
@@ -85,6 +87,7 @@ class MontyRuntime:
                     code,
                     external_lookup=_timed_functions(self.functions),
                     print_callback=output.capture,
+                    os=self.fs,
                 )
         except (MontySyntaxError, MontyRuntimeError) as exc:
             error = str(exc)[:2000]
