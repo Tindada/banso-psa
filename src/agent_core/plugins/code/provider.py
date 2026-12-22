@@ -46,5 +46,5 @@ class CodeToolProvider:
             name=call.name,
             ok=ok,
             content=output.content,
-            meta={"output_chars": output.total_chars, "truncated": output.truncated},
+            meta=output.meta,
         )

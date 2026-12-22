@@ -3,9 +3,10 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
-from inspect import iscoroutinefunction
 
 from pydantic_monty import AsyncMonty, AsyncMontySession, MontyRuntimeError, MontySyntaxError, OSAccess
+
+from .sdk_calls import SDKCall, wrap_sdk_functions
 
 MAX_OUTPUT = 15_000
 MAX_FILE_BYTES = 50_000_000
@@ -14,41 +15,24 @@ EXEC_TIMEOUT = 180
 TRUNCATED = "\n[Output truncated. Print a smaller slice.]"
 
 
-def _timed_functions(functions: Mapping[str, Callable]) -> dict[str, Callable]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + SDK_TIMEOUT
-
-    def wrap(func: Callable) -> Callable:
-        if not iscoroutinefunction(func):
-            return func
-
-        async def wrapped(*args, **kwargs):
-            if loop.time() >= deadline:
-                raise TimeoutError("SDK time budget exhausted")
-            timeout = asyncio.timeout_at(deadline)
-            try:
-                async with timeout:
-                    return await func(*args, **kwargs)
-            except TimeoutError:
-                if timeout.expired():
-                    raise TimeoutError("SDK time budget exhausted") from None
-                raise
-
-        return wrapped
-
-    return {name: wrap(func) for name, func in functions.items()}
-
-
 class Output:
     def __init__(self):
         self.content = ""
-        self.total_chars = 0
+        self.output_chars = 0
         self.truncated = False
+        self.sdk_calls: list[SDKCall] = []
+
+    @property
+    def meta(self) -> dict[str, object]:
+        meta: dict[str, object] = {"output_chars": self.output_chars, "truncated": self.truncated}
+        if self.sdk_calls:
+            meta["sdk_calls"] = self.sdk_calls
+        return meta
 
     def capture(self, stream: str, data: str) -> None:
         if stream != "stdout":
             return
-        self.total_chars += len(data)
+        self.output_chars += len(data)
         if self.truncated:
             return
         remaining = MAX_OUTPUT - len(self.content)
@@ -85,7 +69,7 @@ class MontyRuntime:
             async with asyncio.timeout(EXEC_TIMEOUT):
                 await self.session.feed_run(
                     code,
-                    external_lookup=_timed_functions(self.functions),
+                    external_lookup=wrap_sdk_functions(self.functions, output.sdk_calls, SDK_TIMEOUT),
                     print_callback=output.capture,
                     os=self.fs,
                 )

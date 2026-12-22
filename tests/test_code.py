@@ -1,4 +1,6 @@
 import asyncio
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -46,10 +48,15 @@ async def test_agent_reuses_pages_but_replays_only_stdout(tmp_path):
     messages = [m for m in llm.seen_messages[-1] if m["role"] == "tool"]
     assert [m["content"] for m in messages] == ["2\n", "source=b"]
     assert all("meta" not in m for m in messages)
+    trace = (Path(summary.run_dir) / "trajectory.jsonl").read_text().splitlines()
+    calls = json.loads(trace[0])["tool_results"][0]["meta"]["sdk_calls"]
+    assert [c["args"]["url"] for c in calls] == started
+    assert all(c["name"] == "fetch" for c in calls)
+    assert "sdk_calls" not in json.loads(trace[1])["tool_results"][0]["meta"]
     async with MontyRuntime.open() as other:
         ok, output = await other.execute("print(pages)")
         assert not ok and "NameError" in output.content
-        assert output.total_chars == 0
+        assert output.output_chars == 0
 
 
 async def test_output_budget_per_exec():
@@ -132,6 +139,9 @@ async def test_sdk_deadline_shared_across_functions_and_reset_per_exec(monkeypat
     async with MontyRuntime.open({"search": search, "fetch": fetch}) as runtime:
         ok, output = await runtime.execute("hit = await search()\nprint(await fetch())")
         assert not ok and "TimeoutError: SDK time budget exhausted" in output.content
+        first, second = output.sdk_calls
+        assert first["ok"] and first["name"] == "search"
+        assert not second["ok"] and second["error"] == "TimeoutError"
         ok, output = await runtime.execute("print(hit, await fetch())")
         assert ok and output.content == "saved new\n"
 
@@ -154,6 +164,7 @@ async def test_expired_budget_prevents_retries(monkeypatch):
         )
         assert ok and output.content == "0\n1\n2\n3\n"
         assert len(calls) == 1
+        assert [c["error"] for c in output.sdk_calls] == ["TimeoutError"] * 4
 
 
 async def test_hard_timeout_stops_batch(monkeypatch):
