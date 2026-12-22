@@ -25,6 +25,27 @@ uv run --extra browser browser-agent "Find the top story and its link" \
 
 Both commands accept `--model` and `--max-steps`. Set `LLM_API_BASE` in `.env` for a custom model endpoint. Use `--help` for all options.
 
+## DeepSearchQA
+
+Use a prepared selection from banso-dsh. The batch reads the answer hash from `source.json` and sends only the question to each fresh agent. Answering and judging incur API charges.
+
+```bash
+eval_dir=../dsh/banso-dsh/evaluation
+run="$PWD/runs/deepsearchqa/sac_10_001"
+uv run --extra search python -m evaluation.batch \
+  --input "$eval_dir/data/deepsearchqa/derived/cases_10.jsonl" --output "$run"
+```
+
+Add `--resume` to continue an interrupted batch with the same inputs, model and step limit. Recorded failures are kept. Each row in `results.jsonl` links to a run under `traces/`. After the batch finishes, run the existing judge and scorer from the same shell.
+
+```bash
+(
+  cd "$eval_dir" &&
+  uv run python -m banso_eval.deepsearchqa.judge --run "$run" --output flash_001 &&
+  uv run python -m banso_eval.deepsearchqa.score --run "$run" --judge flash_001
+)
+```
+
 ## Architecture
 
 The [CLI](src/agent_core/cli) opens the resources for one run and connects the model, agent and tool providers. Install the core alone with `uv sync`.
