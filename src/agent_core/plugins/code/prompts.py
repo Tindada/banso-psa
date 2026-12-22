@@ -38,6 +38,14 @@ async def get(url: str) -> HttpResponse:
     Decode text with response["content"].decode("utf-8", errors="replace").
     """
     ...
+
+async def read_excel(content: bytes) -> dict[str, list[list[str | int | float | bool | None]]]:
+    """Parse XLSX bytes from get(url) or a file. Maps sheet names to rows, including headers.
+    Empty cells are None. Dates and times are ISO strings. Formulas use cached values or None.
+    Raises on invalid files or limits (5 MB input, 50 MB unpacked, 100,000 cells, 8 MB result,
+    10 seconds per parse). One workbook is parsed at a time.
+    """
+    ...
 ```
 
 Use asyncio.gather() for independent requests. search() and fetch() share a limit of 8 concurrent requests. get() has a separate limit of 8.

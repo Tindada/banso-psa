@@ -66,8 +66,11 @@ The [search CLI](src/agent_core/cli/search.py) exposes a single tool, `exec(code
 | `await search(query, count=10)` | Returns search results with titles, URLs, summaries and scores. |
 | `await fetch(url)` | Returns the page body as Markdown. |
 | `await get(url)` | Downloads up to 5 MB from an HTTP(S) URL. Returns the final URL, status, lowercase headers and body bytes in `content`. |
+| `await read_excel(content)` | Reads XLSX bytes from `response["content"]` or a file. Returns a dictionary of sheet names to rows, including headers. |
 | `open()` and `pathlib.Path` | Read and write files in a private 50 MB in-memory filesystem for this run. |
 | `print(value)` | Sends standard output to the model. Long output is truncated while the original variables remain intact. |
+
+`read_excel()` parses one workbook at a time per run in a separate process. It raises an exception on invalid files or when a limit is exceeded (5 MB input, 50 MB declared uncompressed size, 100,000 cells across sheets, 8 MB JSON output, 10 seconds per parse).
 
 `get()` uses `HTTP_PROXY` or `HTTPS_PROXY` according to the URL scheme at each hop. It connects directly if the corresponding variable is unset. It ignores `NO_PROXY` and `ALL_PROXY`. Local and private addresses are reachable when the host or proxy allows them.
 

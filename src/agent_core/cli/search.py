@@ -26,6 +26,7 @@ async def run_search(
     from agent_core.plugins.code.provider import CodeToolProvider
     from agent_core.plugins.code.runtime import MontyRuntime
     from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
+    from agent_core.plugins.code.sdk.excel import ExcelSDK
     from agent_core.plugins.code.sdk.http import HttpSDK
 
     key = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -36,7 +37,12 @@ async def run_search(
 
     llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
     async with DeepSeekSDK(key) as deepseek, HttpSDK() as http:
-        functions = {"search": deepseek.search, "fetch": deepseek.fetch, "get": http.get}
+        functions = {
+            "search": deepseek.search,
+            "fetch": deepseek.fetch,
+            "get": http.get,
+            "read_excel": ExcelSDK().read_excel,
+        }
         async with MontyRuntime.open(functions) as runtime:
             agent = Agent(
                 executor=Executor([CodeToolProvider(runtime)]),
@@ -54,7 +60,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         cfg = AgentConfig.from_env(model=args.model)
         summary = await run_search(args.task, cfg, args.max_steps, on_step=print_step)
     except ModuleNotFoundError as exc:
-        if exc.name not in {"pydantic_monty", "httpx", "aiohttp"}:
+        if exc.name not in {"pydantic_monty", "httpx", "aiohttp", "openpyxl", "defusedxml"}:
             raise
         print("Search tools require: uv sync --extra search", file=sys.stderr)
         return 2
