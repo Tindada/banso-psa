@@ -65,6 +65,8 @@ The [search CLI](src/agent_core/cli/search.py) exposes a single tool, `exec(code
 | --- | --- |
 | `await search(query, count=10)` | Returns search results with titles, URLs, summaries and scores. |
 | `await fetch(url)` | Returns the page body as Markdown. |
+| `await get(url)` | Downloads up to 5 MB directly from a public HTTP(S) URL. Returns the final URL, status, lowercase headers and body bytes in `content`. |
+| `open()` and `pathlib.Path` | Read and write files in a private 50 MB in-memory filesystem for this run. |
 | `print(value)` | Sends standard output to the model. Long output is truncated while the original variables remain intact. |
 
 The [DeepSeek SDK](src/agent_core/plugins/code/sdk/deepseek.py) sends queries and URLs to DeepSeek. The CLI's model cost estimate excludes search and fetch charges.

@@ -23,10 +23,10 @@ async def run_search(
     runs_dir: str | Path = "runs",
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> RunSummary:
-    import httpx
     from agent_core.plugins.code.provider import CodeToolProvider
     from agent_core.plugins.code.runtime import MontyRuntime
     from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
+    from agent_core.plugins.code.sdk.http import HttpSDK
 
     key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     if not key and config.model.startswith("deepseek/") and not config.api_base:
@@ -35,9 +35,9 @@ async def run_search(
         raise ValueError("Set DEEPSEEK_API_KEY for web search.")
 
     llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
-    async with httpx.AsyncClient() as client:
-        sdk = DeepSeekSDK(client, key)
-        async with MontyRuntime.open({"search": sdk.search, "fetch": sdk.fetch}) as runtime:
+    async with DeepSeekSDK(key) as deepseek, HttpSDK() as http:
+        functions = {"search": deepseek.search, "fetch": deepseek.fetch, "get": http.get}
+        async with MontyRuntime.open(functions) as runtime:
             agent = Agent(
                 executor=Executor([CodeToolProvider(runtime)]),
                 context_builder=SimpleContextBuilder(system_prompt=f"{SYSTEM_PROMPT}\n{SEARCH_PROMPT}"),
@@ -54,7 +54,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         cfg = AgentConfig.from_env(model=args.model)
         summary = await run_search(args.task, cfg, args.max_steps, on_step=print_step)
     except ModuleNotFoundError as exc:
-        if exc.name not in {"pydantic_monty", "httpx"}:
+        if exc.name not in {"pydantic_monty", "httpx", "aiohttp"}:
             raise
         print("Search tools require: uv sync --extra search", file=sys.stderr)
         return 2

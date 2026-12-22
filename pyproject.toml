@@ -13,7 +13,11 @@ dependencies = [
 [project.optional-dependencies]
 browser = ["mcp>=1.9.0"]
 code = ["pydantic-monty>=1.7.0,<2"]
-search = ["agent-core[code]", "httpx[socks]>=0.27,<1"]
+search = [
+    "agent-core[code]",
+    "aiohttp>=3.12,<4",
+    "httpx[socks]>=0.27,<1",
+]
 
 [project.scripts]
 browser-agent = "agent_core.cli.browser:main"

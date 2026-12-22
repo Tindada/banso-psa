@@ -26,9 +26,21 @@ async def search(query: str, count: int = 10) -> list[SearchResult]:
 async def fetch(url: str) -> str:
     """Fetch an HTTP(S) URL and return its content as Markdown."""
     ...
+
+class HttpResponse(TypedDict):
+    url: str             # Final URL after redirects
+    status: int          # Check for HTTP errors, including 403 and 404
+    headers: dict[str, str]  # Lowercase keys
+    content: bytes
+
+async def get(url: str) -> HttpResponse:
+    """Download up to 5 MB from a public HTTP(S) URL, including raw HTML and binary files.
+    Decode text with response["content"].decode("utf-8", errors="replace").
+    """
+    ...
 ```
 
-Use asyncio.gather() for independent requests. Up to 8 SDK requests can run concurrently.
+Use asyncio.gather() for independent requests. search() and fetch() share a limit of 8 concurrent requests. get() has a separate limit of 8.
 SDK calls may raise exceptions. Handle them within each coroutine.
 
 Cite sources in your final answer.'''

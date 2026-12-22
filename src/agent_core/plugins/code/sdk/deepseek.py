@@ -1,4 +1,4 @@
-"""DeepSeek web tools. The caller owns the HTTP client."""
+"""DeepSeek web tools."""
 
 import asyncio
 from typing import Any
@@ -25,10 +25,16 @@ class SearchResponse(BaseModel):
 
 
 class DeepSeekSDK:
-    def __init__(self, client: httpx.AsyncClient, api_key: str):
-        self._client = client
+    def __init__(self, api_key: str):
         self._key = api_key
         self._slots = asyncio.Semaphore(8)
+
+    async def __aenter__(self) -> "DeepSeekSDK":
+        self._client = httpx.AsyncClient()
+        return self
+
+    async def __aexit__(self, *args) -> None:
+        await self._client.aclose()
 
     async def _post(self, tool: str, **payload) -> dict:
         async with self._slots:

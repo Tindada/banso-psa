@@ -56,26 +56,27 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
     {**HIT, "authority": 5},
     {**HIT, "rerank_score": -0.1},
 ])
-async def test_search_rejects_malformed_hits(invalid):
-    def respond(request):
-        return httpx.Response(200, json={"results": [HIT, invalid]})
+async def test_search_rejects_malformed_hits(invalid, monkeypatch):
+    async def send(self, request, **kwargs):
+        return httpx.Response(200, json={"results": [HIT, invalid]}, request=request)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    async with DeepSeekSDK("secret") as sdk:
         with pytest.raises(RuntimeError, match="^Invalid search results$"):
-            await DeepSeekSDK(client, "secret").search("topic")
+            await sdk.search("topic")
 
 
-async def test_search_rejects_invalid_arguments_and_handles_errors():
-    def respond(request):
+async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
+    async def send(self, request, **kwargs):
         query = json.loads(request.content)["query"]
         if query == "timeout":
             raise httpx.ReadTimeout("secret")
         if query == "error":
-            return httpx.Response(403, text="secret")
-        return httpx.Response(200, json={"results": []})
+            return httpx.Response(403, text="secret", request=request)
+        return httpx.Response(200, json={"results": []}, request=request)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        sdk = DeepSeekSDK(client, "secret")
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    async with DeepSeekSDK("secret") as sdk:
         async with MontyRuntime.open({"search": sdk.search, "fetch": sdk.fetch}) as runtime:
             for code in [
                 'await search("topic", need_content=True)', 'await search("x", 51)',

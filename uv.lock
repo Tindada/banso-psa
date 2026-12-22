@@ -26,6 +26,7 @@ code = [
     { name = "pydantic-monty" },
 ]
 search = [
+    { name = "aiohttp" },
     { name = "httpx", extra = ["socks"] },
     { name = "pydantic-monty" },
 ]
@@ -39,6 +40,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agent-core", extras = ["code"], marker = "extra == 'search'" },
+    { name = "aiohttp", marker = "extra == 'search'", specifier = ">=3.12,<4" },
     { name = "httpx", extras = ["socks"], marker = "extra == 'search'", specifier = ">=0.27,<1" },
     { name = "litellm", specifier = ">=1.70.0" },
     { name = "mcp", marker = "extra == 'browser'", specifier = ">=1.9.0" },
