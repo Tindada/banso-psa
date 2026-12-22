@@ -5,6 +5,19 @@ from agent_core.tools import tool_schema
 
 from .runtime import MontyRuntime
 
+EXEC_DESCRIPTION = (
+    "Execute Python code in a persistent Monty environment. "
+    "Variables and functions persist across calls.\n\n"
+    "Use Python to inspect, filter, transform and aggregate stored data. "
+    "Use print() to bring selected data into your conversation context. "
+    "Other intermediate values stay in the Python environment. "
+    "Expression results are ignored.\n\n"
+    "Top-level await and asyncio.gather() are supported. "
+    "Network access is only available through the provided SDK. "
+    "Output is truncated at 15,000 characters per call. "
+    "Each call has a 60-second timeout, including SDK calls."
+)
+
 
 class ExecArgs(BaseModel, extra="forbid"):
     code: str = Field(min_length=1)
@@ -15,13 +28,7 @@ class CodeToolProvider:
         self.runtime = runtime
 
     def tools(self) -> list[dict]:
-        return [tool_schema(
-            "exec",
-            "Run Python in a persistent Monty session. Use print() for output. "
-            "Expression results are ignored. Output is capped "
-            "at 15000 characters per call. Top-level await and asyncio.gather are supported.",
-            ExecArgs,
-        )]
+        return [tool_schema("exec", EXEC_DESCRIPTION, ExecArgs)]
 
     async def execute(self, call: ToolCall) -> ToolResult:
         try:

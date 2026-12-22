@@ -13,16 +13,23 @@ from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
 
 from .fakes import FakeLLM
 
+HIT = {
+    "title": "Article", "url": "https://example.org/",
+    "snippet": "Excerpt", "summary": "Summary", "content": "",
+    "site_name": None, "site_icon": None, "date": None,
+    "authority": -1, "rerank_score": 1.5,
+}
+
 
 async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
-    url = "https://example.org/"
+    url = HIT["url"]
     seen = []
 
     async def send(self, request, **kwargs):
         assert request.headers["authorization"] == "Bearer search-key"
         assert request.method == "POST" and request.url.host == "api.deepseek.com"
         seen.append((request.url.path, json.loads(request.content)))
-        data = {"results": [{"url": url}]} if len(seen) == 1 else {"content": "# Article"}
+        data = {"results": [HIT]} if len(seen) == 1 else {"content": "# Article"}
         return httpx.Response(200, json=data, request=request)
 
     llm = FakeLLM([
@@ -41,6 +48,21 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
         ("/v1/tools/fetch", {"url": url}),
     ]
     assert llm.seen_messages[-1][-1]["content"] == "# Article\n"
+
+
+@pytest.mark.parametrize("invalid", [
+    {"url": "https://example.org/"},
+    {**HIT, "authority": "3"},
+    {**HIT, "authority": 5},
+    {**HIT, "rerank_score": -0.1},
+])
+async def test_search_rejects_malformed_hits(invalid):
+    def respond(request):
+        return httpx.Response(200, json={"results": [HIT, invalid]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(RuntimeError, match="^Invalid search results$"):
+            await DeepSeekSDK(client, "secret").search("topic")
 
 
 async def test_search_rejects_invalid_arguments_and_handles_errors():

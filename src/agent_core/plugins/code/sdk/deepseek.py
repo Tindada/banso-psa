@@ -4,6 +4,24 @@ import asyncio
 from typing import Any
 
 import httpx
+from pydantic import BaseModel, Field, ValidationError
+
+
+class SearchResult(BaseModel):
+    title: str
+    url: str
+    snippet: str
+    summary: str
+    content: str
+    site_name: str | None
+    site_icon: str | None
+    date: str | None
+    authority: int = Field(ge=-1, le=4)
+    rerank_score: float = Field(ge=0, le=3)
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchResult]
 
 
 class DeepSeekSDK:
@@ -39,10 +57,11 @@ class DeepSeekSDK:
         if type(count) is not int or not 1 <= count <= 50:
             raise ValueError("count must be an integer from 1 to 50")
         data = await self._post("search", query=query, count=count, need_content=False)
-        results = data.get("results")
-        if not isinstance(results, list) or not all(isinstance(r, dict) for r in results):
-            raise RuntimeError("Invalid search results")
-        return results
+        try:
+            response = SearchResponse.model_validate(data, strict=True)
+        except ValidationError:
+            raise RuntimeError("Invalid search results") from None
+        return [result.model_dump() for result in response.results]
 
     async def fetch(self, url: str) -> str:
         if not isinstance(url, str) or len(url) > 8192:

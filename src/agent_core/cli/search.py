@@ -10,15 +10,9 @@ from agent_core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
 from agent_core.executor import Executor
 from agent_core.llm.client import LLMClient
 from agent_core.models import RunSummary, StepRecord
+from agent_core.plugins.code.prompts import SEARCH_PROMPT
 
 from .common import parser_for, print_step, print_summary, run_cli
-
-SEARCH_PROMPT = """Use these Python functions inside exec:
-- await search(query, count=10) returns a list of dicts with title, url, snippet, summary, date, authority and rerank_score. Count is 1–50.
-- await fetch(url) returns the page as a Markdown string.
-Use asyncio.gather() for independent requests to avoid sequential timeouts. Handle exceptions in each coroutine.
-Keep pages in variables across calls. Use print() for relevant excerpts and source URLs.
-Cite sources in your final answer."""
 
 
 async def run_search(
