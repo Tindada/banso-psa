@@ -6,7 +6,9 @@ import pytest
 
 pytest.importorskip("pydantic_monty")
 
-from agent_core.cli import search
+from agent_app import presets
+from agent_core.config import AgentConfig
+from agent_app.cli import search
 from agent_core.models import LLMResponse, ToolCall
 from agent_core.plugins.code.runtime import MontyRuntime
 from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
@@ -41,7 +43,7 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "search-key")
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    monkeypatch.setattr(search, "LLMClient", lambda **kwargs: llm)
+    monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
     assert await search._run_cli(SimpleNamespace(task="task", model="fake", max_steps=2)) == 0
     assert seen == [
         ("/v1/tools/search", {"query": "topic", "count": 10, "need_content": False}),
@@ -100,8 +102,8 @@ async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatc
         LLMResponse(tool_calls=[ToolCall(id="b", name="exec", arguments={"code": "print(n + 1)"})]),
         LLMResponse(content="42"),
     ])
-    monkeypatch.setattr(search, "LLMClient", lambda **kwargs: llm)
-    async with search.create_search_session(search.AgentConfig("fake"), runs_dir=tmp_path) as (agent, session):
+    monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
+    async with presets.open_search_session(AgentConfig("fake"), runs_dir=tmp_path) as (agent, session):
         assert (await agent.run("store", session)).status == "completed"
         assert (await agent.run("increment", session)).final_answer == "42"
         assert llm.seen_messages[-1][-1]["content"].strip() == "42"

@@ -5,8 +5,9 @@ import hashlib
 import json
 from pathlib import Path
 
+from agent_app.presets import open_search_session
+from agent_app.stats import run_stats
 from agent_core.agent import DEFAULT_MAX_STEPS
-from agent_core.cli.search import run_search
 from agent_core.config import AgentConfig
 
 
@@ -16,6 +17,13 @@ def read_rows(data: bytes) -> list[dict]:
     if any(type(i) is not int or i < 0 for i in ids) or len(set(ids)) != len(ids):
         raise ValueError("Expected unique non-negative integer IDs")
     return rows
+
+
+def save_results(path: Path, rows: list[dict]) -> None:
+    # Replace the checkpoint atomically so Ctrl+C cannot leave a partial row.
+    temp = path.with_suffix(".tmp")
+    temp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    temp.replace(path)
 
 
 async def batch(
@@ -55,25 +63,23 @@ async def batch(
 
     for case in cases[len(rows):]:
         print(f"[{len(rows) + 1}/{len(cases)}] Case {case['id']}", flush=True)
-        summary, session_dir = await run_search(
-            case["question"], config, max_steps, runs_dir=output / "traces"
-        )
-        status = summary.status
+        async with open_search_session(config, max_steps, runs_dir=output / "traces") as (agent, session):
+            result = await agent.run(case["question"], session)
+
+        status: str = result.status
         if status == "completed":
-            status = "ok" if (summary.final_answer or "").strip() else "empty_answer"
+            status = "ok" if (result.final_answer or "").strip() else "empty_answer"
         rows.append({
-            **summary.model_dump(exclude={"task", "final_answer", "status"}),
-            "run_dir": str(session_dir),
             "id": case["id"],
             "answer_type": case["answer_type"],
             "status": status,
-            "raw_answer": summary.final_answer,
+            "raw_answer": result.final_answer,
+            "session_id": session.session_id,
+            "error": result.error,
+            **run_stats(session.history, result),
         })
-        # Replace the small checkpoint atomically so Ctrl+C cannot leave a partial row.
-        temp = results.with_suffix(".tmp")
-        temp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-        temp.replace(results)
-        print(f"  {status}, {summary.steps} steps, {summary.duration_s:.1f}s", flush=True)
+        save_results(results, rows)
+        print(f"  {status}, {result.duration_s:.1f}s", flush=True)
     print(f"{sum(r['status'] == 'ok' for r in rows)}/{len(rows)} answered. Results in {results}")
     return 0
 

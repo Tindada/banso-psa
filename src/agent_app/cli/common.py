@@ -1,11 +1,11 @@
 import argparse
 import asyncio
 import sys
-from pathlib import Path
 
+from agent_app.stats import run_stats
 from agent_core.agent import DEFAULT_MAX_STEPS
-from agent_core.models import StepRecord
-from agent_core.summary import RunSummary
+from agent_core.models import RunFinished, StepRecord
+from agent_core.trace import TraceSession
 
 
 def print_step(step: StepRecord) -> None:
@@ -22,20 +22,24 @@ def print_step(step: StepRecord) -> None:
     )
 
 
-def print_summary(summary: RunSummary, session_dir: Path) -> int:
+def print_result(result: RunFinished, session: TraceSession) -> int:
+    stats = run_stats(session.history, result)
+    tokens = stats["prompt_tokens"] + stats["completion_tokens"]
+
     print("\n" + "=" * 60)
-    print(f"Status : {summary.status}")
-    if summary.final_answer:
-        print(f"Answer : {summary.final_answer}")
-    if summary.error:
-        print(f"Error  : {summary.error}")
+    print(f"Status : {result.status}")
+    if result.final_answer:
+        print(f"Answer : {result.final_answer}")
+    if result.error:
+        print(f"Error  : {result.error}")
     print(
-        f"Stats  : steps={summary.steps}, tokens={summary.total_prompt_tokens + summary.total_completion_tokens} "
-        f"(cached={summary.total_cached_tokens}), cost=${summary.total_cost_usd:.5f}, time={summary.duration_s:.1f}s"
+        f"Stats  : steps={stats['steps']}, tokens={tokens} "
+        f"(cached={stats['cached_tokens']}), cost=${stats['cost_usd']:.5f}, "
+        f"time={stats['duration_s']:.1f}s"
     )
-    print(f"Trace  : {session_dir}")
+    print(f"Trace  : {session.session_dir}")
     print("=" * 60)
-    return 0 if summary.status == "completed" else 1
+    return 0 if result.status == "completed" else 1
 
 
 def _positive_int(value: str) -> int:

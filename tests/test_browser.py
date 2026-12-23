@@ -17,7 +17,9 @@ from mcp.shared.exceptions import MCPError
 from agent_core import Agent, Executor
 from agent_core.models import LLMResponse, StepRecord, ToolCall
 from agent_core.trace import TraceSession, read_events
-from agent_core.cli import browser as cli
+from agent_app import presets
+from agent_core.config import AgentConfig
+from agent_app.cli import browser as cli
 from agent_core.plugins.browser import mcp_backend
 from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 from agent_core.plugins.browser.tools import validate_tool_call
@@ -286,7 +288,7 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
         responses.append(LLMResponse(tool_calls=[ToolCall(id="g", name="goto", arguments={"url": url})]))
     responses.append(LLMResponse(content="OK"))
     llm = FakeLLM(responses)
-    monkeypatch.setattr(cli, "LLMClient", lambda **kwargs: llm)
+    monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
     monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
     monkeypatch.setattr(PlaywrightMCPBackend, "_call_mcp", request)
     args = SimpleNamespace(model="fake", max_steps=2, headless=True, task="read", url=url)
@@ -343,9 +345,9 @@ async def test_browser_session_keeps_connection_and_initial_url(tmp_path, monkey
     monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
     monkeypatch.setattr(PlaywrightMCPBackend, "__aexit__", exit_browser)
     llm = FakeLLM([LLMResponse(content="one"), LLMResponse(content="two")])
-    monkeypatch.setattr(cli, "LLMClient", lambda **kwargs: llm)
-    async with cli.create_browser_session(
-        cli.AgentConfig("fake"), url="https://test.local", runs_dir=tmp_path
+    monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
+    async with presets.open_browser_session(
+        AgentConfig("fake"), url="https://test.local", runs_dir=tmp_path
     ) as (agent, session):
         await agent.run("open", session)
         await agent.run("continue", session)

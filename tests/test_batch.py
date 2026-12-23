@@ -1,10 +1,12 @@
 import asyncio
 import json
+from contextlib import asynccontextmanager
 
 import pytest
 
 from agent_core.config import AgentConfig
-from agent_core.summary import RunSummary
+from agent_core.models import RunFinished, StepRecord, UsageStats
+from agent_core.trace import TraceSession
 from evaluation import batch
 
 
@@ -21,18 +23,25 @@ async def test_batch_resume_and_judge_format(tmp_path, monkeypatch, interrupt):
     calls = []
     outcomes = iter(["completed", "interrupted", "max_steps", "completed"])
 
-    async def search(task, config, max_steps, *, runs_dir):
-        calls.append(task)
-        status = next(outcomes)
-        if status == "interrupted":
-            raise interrupt()
-        return RunSummary(
-            run_id=task, task=task, model=config.model, status=status,
-            final_answer="answer" if task == "Q3" else None,
-            total_prompt_tokens=12,
-        ), runs_dir / task
+    class FakeAgent:
+        async def run(self, task, session):
+            calls.append(task)
+            status = next(outcomes)
+            if status == "interrupted":
+                raise interrupt()
+            usage = UsageStats(prompt_tokens=12, completion_tokens=4, cached_tokens=5, cost_usd=0.02)
+            session.append(StepRecord(run_id=task, step=1, usage=usage))
+            return RunFinished(
+                run_id=task, status=status, duration_s=1,
+                final_answer="answer" if task == "Q3" else None,
+                error="step limit" if status == "max_steps" else None,
+            )
 
-    monkeypatch.setattr(batch, "run_search", search)
+    @asynccontextmanager
+    async def search(config, max_steps, *, runs_dir):
+        yield FakeAgent(), TraceSession(runs_dir)
+
+    monkeypatch.setattr(batch, "open_search_session", search)
     with pytest.raises(interrupt):
         await batch.batch(cases, output, config, 5)
     assert [r["id"] for r in batch.read_rows((output / "results.jsonl").read_bytes())] == [3]
@@ -47,8 +56,13 @@ async def test_batch_resume_and_judge_format(tmp_path, monkeypatch, interrupt):
     rows = [json.loads(line) for line in (output / "results.jsonl").read_text().splitlines()]
     assert [r["status"] for r in rows] == ["ok", "max_steps", "empty_answer"]
     assert rows[0]["raw_answer"] == "answer"
-    assert rows[0]["total_prompt_tokens"] == 12
-    assert rows[0]["run_dir"] == str(output / "traces" / "Q3")
+    assert rows[0]["steps"] == 1 and rows[0]["duration_s"] == 1
+    assert rows[0]["prompt_tokens"] == 12 and rows[0]["completion_tokens"] == 4
+    assert rows[0]["cached_tokens"] == 5 and rows[0]["cost_usd"] == 0.02
+    assert rows[1]["error"] == "step limit"
+    assert all(r["answer_type"] == "Set Answer" for r in rows)
+    assert len({r["session_id"] for r in rows}) == len(rows)
+    assert all((output / "traces" / r["session_id"]).is_dir() for r in rows)
 
 
 def test_batch_main_translates_keyboard_interrupt(monkeypatch):

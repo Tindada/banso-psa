@@ -1,0 +1,39 @@
+import argparse
+import sys
+
+from agent_core.config import AgentConfig
+from agent_app.presets import open_browser_session
+
+from .common import parser_for, print_result, print_step, run_cli
+
+
+async def _run_cli(args: argparse.Namespace) -> int:
+    try:
+        cfg = AgentConfig.from_env(model=args.model)
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+
+    print(f"Starting browser ({'headless' if args.headless else 'headed'})...", flush=True)
+    try:
+        async with open_browser_session(
+            cfg, args.max_steps, url=args.url, headless=args.headless, on_step=print_step
+        ) as (agent, session):
+            result = await agent.run(args.task, session)
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp":
+            raise
+        print("Browser tools require MCP. Run: uv sync --extra browser", file=sys.stderr)
+        return 2
+    return print_result(result, session)
+
+
+def main() -> None:
+    parser = parser_for("browser-agent", "Browser Agent powered by Playwright MCP and LiteLLM.")
+    parser.add_argument("--url", help="Ask the model to navigate to this URL first.")
+    parser.add_argument("--headless", action="store_true", help="Run browser in headless mode.")
+    run_cli(parser, _run_cli)
+
+
+if __name__ == "__main__":
+    main()
