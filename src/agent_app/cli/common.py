@@ -7,6 +7,8 @@ from agent_core.agent import DEFAULT_MAX_STEPS
 from agent_core.models import RunFinished, StepRecord
 from agent_core.trace import TraceSession
 
+CLI_RUNS_DIR = "runs/cli"
+
 
 def print_step(step: StepRecord) -> None:
     print(f"\n[Step {step.step}]")
@@ -49,9 +51,10 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
-def parser_for(prog: str, description: str) -> argparse.ArgumentParser:
+def parser_for(prog: str, description: str, *, interactive: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=prog, description=description)
-    parser.add_argument("task", help="Natural language task for the agent.")
+    if not interactive:
+        parser.add_argument("task", help="Natural language task for the agent.")
     parser.add_argument("--model", help="LiteLLM model name (overrides LLM_MODEL in .env).")
     parser.add_argument(
         "--max-steps", type=_positive_int, default=DEFAULT_MAX_STEPS,

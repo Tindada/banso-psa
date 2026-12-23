@@ -1,6 +1,6 @@
 # Agent Core
 
-Run a web search in a persistent Python sandbox or control Chrome with Playwright. The CLI runs one task at a time. The Python API keeps conversation history and tool state across turns.
+Run a web search in a persistent Python sandbox or control Chrome with Playwright. Use a single command, an interactive chat or the Python API.
 
 ## Quick start
 
@@ -24,6 +24,15 @@ uv run --extra browser browser-agent "Find the top story and its link" \
 ```
 
 Both commands accept `--model` and `--max-steps` (default 20).
+
+### Interactive chat
+
+```bash
+uv run --extra search agent-chat
+uv run --extra browser agent-chat browser --url https://news.ycombinator.com --headless
+```
+
+Each turn gets its own `--max-steps` budget. Chat keeps tool state and history until you enter `/exit` or press Ctrl+D. It hides step details. All three CLI commands save traces to `runs/cli/<session_id>/events.jsonl` under the working directory.
 
 ## DeepSearchQA
 
@@ -62,5 +71,5 @@ For browser tasks, use `open_browser_session(config, url=..., headless=True)` fr
 
 ## Reference
 
-- [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay. Keep `runs/<session_id>/events.jsonl` private because it contains prompts and tool output.
+- [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay. Keep traces private because they contain prompts and tool output.
 - Run `uv run pytest` for core tests or `uv run --all-extras pytest` for the full suite.

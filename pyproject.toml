@@ -23,6 +23,7 @@ search = [
 ]
 
 [project.scripts]
+agent-chat = "agent_app.cli.chat:main"
 browser-agent = "agent_app.cli.browser:main"
 search-agent = "agent_app.cli.search:main"
 

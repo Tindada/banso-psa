@@ -38,3 +38,41 @@ def test_cli_keyboard_interrupt_exits_with_130(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         run_cli(argparse.ArgumentParser(), interrupted)
     assert exc.value.code == 130
+
+
+@pytest.mark.parametrize("mode,ending", [("search", "/exit\nignored\n"), ("browser", "")])
+def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_path, monkeypatch, capsys):
+    from contextlib import asynccontextmanager
+    from io import StringIO
+
+    from agent_app.cli import chat
+    from agent_core import Agent, Executor
+    from agent_core.models import LLMResponse, ToolCall, UserMessage
+    from agent_core.trace import read_events
+    from .fakes import FakeLLM, FakeProvider
+
+    llm = FakeLLM([
+        LLMResponse(tool_calls=[ToolCall(id="1", name="echo", arguments={})]),
+        LLMResponse(content="done"),
+    ])
+    session = TraceSession(tmp_path)
+
+    @asynccontextmanager
+    async def open_session(config, max_steps, *, runs_dir, **kwargs):
+        assert runs_dir == "runs/cli"
+        assert kwargs == ({"url": "https://example.org", "headless": True} if mode == "browser" else {})
+        yield Agent(Executor([FakeProvider()]), llm, max_steps=max_steps), session
+
+    monkeypatch.setattr(chat, f"open_{mode}_session", open_session)
+    args = ["agent-chat", "--model", "fake", "--max-steps", "1"]
+    if mode == "browser":
+        args.extend(["browser", "--url", "https://example.org", "--headless"])
+    monkeypatch.setattr("sys.argv", args)
+    monkeypatch.setattr("sys.stdin", StringIO("\nfirst\ncontinue\n" + ending))
+    with pytest.raises(SystemExit) as exc:
+        chat.main()
+    assert exc.value.code == 0
+    output = capsys.readouterr()
+    assert output.out == "done\n"
+    assert "max_steps" in output.err and output.err.count(str(session.session_dir)) == 1
+    assert [e.content for e in read_events(session.path) if isinstance(e, UserMessage)] == ["first", "continue"]

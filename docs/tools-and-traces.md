@@ -37,7 +37,7 @@ Implement [`ToolProvider`](../src/agent_core/tools.py) and register the instance
 
 ## Traces
 
-Each session appends to `runs/<session_id>/events.jsonl`. Each run shares one `run_id` across its events, in order.
+The CLI writes to `runs/cli/<session_id>/events.jsonl`. The Python API defaults to `runs/<session_id>/events.jsonl`. DeepSearchQA writes to `<output>/traces/<session_id>/events.jsonl`. Each run shares one `run_id` across its events, in order.
 
 1. `user` stores the original task.
 2. `run_started` records the model.

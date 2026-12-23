@@ -301,7 +301,7 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
         assert llm.seen_messages[1][-1] == {
             "role": "tool", "tool_call_id": "g", "content": "navigation result",
         }
-    events = read_events(next(tmp_path.rglob("events.jsonl")))
+    events = read_events(next((tmp_path / "runs/cli").glob("*/events.jsonl")))
     assert events[0].content == "read"
     if navigate:
         assert events[2].tool_calls[0].id == "g"
