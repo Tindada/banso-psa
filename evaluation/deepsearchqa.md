@@ -1,28 +1,43 @@
 # DeepSearchQA · 100 questions
 
-DeepSeek-V4.1-Flash-1214 answered 37 single-answer and 63 set-answer questions. `deepseek-flash` judged both runs.
+Both Search as Code (SAC) runs used `deepseek/deepseek-flash` on the same 37 single-answer and 63 set-answer questions. The judge used `deepseek-flash` with the same prompt, thinking disabled and temperature 0.
 
-| Metric | Web Baseline | SAC `759bfd9` (uncapped¹) |
+| Metric | Web Baseline | SAC `759bfd9` | SAC `887b438` |
+| --- | ---: | ---: | ---: |
+| F1 | 88.99% | 92.60% | **93.58%** |
+| Precision | 88.15% | 92.55% | 93.23% |
+| Recall | 91.26% | 93.58% | 94.83% |
+| Fully correct | 75% | 84% | 84% |
+| Cached input tokens / question | 1,111,615 | 498,424 | 554,486 |
+| Uncached input tokens / question | 56,453 | 29,128 | 27,296 |
+| Output tokens / question | 9,921 | 9,567 | 9,104 |
+| Total tokens / question | 1,177,989 | 537,119 | 590,885 |
+| Cumulative time | 234.3 min | 197.3 min | 193.5 min |
+| Median time per question | 80.1 s | 95.5 s | 71.7 s |
+
+F1 rose by **0.97 percentage points** from the previous SAC run, calculated before rounding. Set-answer F1 rose from 94.61% to 96.15%. Single-answer F1 held at 89.19%. Both runs answered 84 questions fully correctly.
+
+## Run conditions
+
+All runs use `scoring/flash_001`. Token counts, costs and times cover only the final 100 answers per run and exclude judging and discarded attempts.
+
+- Web Baseline (`web_baseline_100_001`) and SAC `759bfd9` used DeepSeek-V4.1-Flash-1214.
+- SAC `759bfd9` (`sac_100_001_merged`) kept 96 answers from a 60-step run and retried cases 68, 89, 92 and 96 with a 1,000-step limit.
+- SAC `887b438` (`sac_100_002`) allowed 1,000 steps per question. Case 59 restarted after an interruption. Case 75 succeeded on retry after an API timeout.
+
+The latest run added PDF extraction and changed the step budget, so this comparison cannot isolate the effect of PDF support.
+
+## Cost estimates
+
+The batch recorded model cost estimates of $1.32 for `759bfd9` and $1.12 for `887b438`, excluding search and fetch charges.
+
+The original comparison used [DeepSeek’s off-peak rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) and ¥5 per 1,000 successful Search (text) or Fetch API requests. Those historical estimates are separate from the batch estimates above.
+
+| Estimated cost | Web Baseline | SAC `759bfd9` |
 | --- | ---: | ---: |
-| F1 | 88.99% | 92.60% (+3.61 pp) |
-| Precision | 88.15% | 92.55% |
-| Recall | 91.26% | 93.58% |
-| Fully correct | 75% | 84% (+9.00 pp) |
-| Cached input / question | 1,111,615 | 498,424 (-55.16%) |
-| Uncached input / question | 56,453 | 29,128 (-48.40%) |
-| Output / question | 9,921 | 9,567 |
-| Total tokens / question | 1,177,989 | 537,119 (-54.40%) |
-| Model cost | ¥11.84 | ¥7.74 |
-| Search and fetch cost | ¥18.69 | ¥13.31 |
-| Estimated total cost | ¥30.53 | ¥21.05 |
-| Cumulative time | 234.3 min | 197.3 min |
-| Median time per question | 80.1 s | 95.5 s |
-
-¹ SAC includes 96 original answers (60-step limit) and four retries (cases 68, 89, 92, 96, with a 1,000-step safety limit). Token counts, costs and time exclude the four failed attempts and judging.
-
-Cost estimates use [DeepSeek’s official rates](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/) for off-peak model usage and ¥5 per 1,000 successful Search (text) or Fetch API requests.
-
-Both runs (`web_baseline_100_001` and `sac_100_001_merged`) use `scoring/flash_001`.
+| Model | ¥11.84 | ¥7.74 |
+| Search and fetch | ¥18.69 | ¥13.31 |
+| Total | ¥30.53 | ¥21.05 |
 
 ## Run the benchmark
 
@@ -32,9 +47,10 @@ The batch reads the answer hash from `source.json` and sends only the question t
 
 ```bash
 eval_dir=../dsh/banso-dsh/evaluation
-run="$PWD/runs/deepsearchqa/sac_10_001"
+run="$PWD/runs/deepsearchqa/sac_100_003"
 uv run --extra search python -m evaluation.batch \
-  --input "$eval_dir/data/deepsearchqa/derived/cases_10.jsonl" --output "$run"
+  --input "$eval_dir/data/deepsearchqa/derived/cases_100.jsonl" --output "$run" \
+  --model deepseek/deepseek-flash --max-steps 1000
 ```
 
 Add `--resume` to continue an interrupted batch with the same inputs, model and step limit. Recorded failures are kept.

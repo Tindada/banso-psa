@@ -36,14 +36,14 @@ Each turn gets its own `--max-steps` budget. Chat keeps tool state and history u
 
 ## DeepSearchQA
 
-Results on 100 questions with DeepSeek-V4.1-Flash-1214. Changes are relative to Web Baseline.
+Search as Code (SAC) answered the same 100 questions as Web Baseline. Changes are relative to Web Baseline.
 
 | Version | F1 | Fully correct | Cached input / question | Uncached input / question | Total tokens / question |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Web Baseline | 88.99% | 75% | 1,111,615 | 56,453 | 1,177,989 |
-| SAC `759bfd9` (uncapped) | 92.60% (+3.61 pp) | 84% (+9.00 pp) | 498,424 (-55.16%) | 29,128 (-48.40%) | 537,119 (-54.40%) |
+| SAC `887b438` | **93.58%** (+4.59 pp) | **84%** (+9 pp) | 554,486 (-50.12%) | 27,296 (-51.65%) | 590,885 (-49.84%) |
 
-See [benchmark details](evaluation/deepsearchqa.md) for retry settings, full results and reproduction steps.
+See [benchmark details](evaluation/deepsearchqa.md) for the previous SAC run, retry settings and reproduction steps.
 
 ## Multi-turn Python API
 
