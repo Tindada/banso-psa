@@ -28,6 +28,7 @@ async def run_search(
     from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
     from agent_core.plugins.code.sdk.excel import ExcelSDK
     from agent_core.plugins.code.sdk.http import HttpSDK
+    from agent_core.plugins.code.sdk.pdf import PDFSDK
 
     key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     if not key and config.model.startswith("deepseek/") and not config.api_base:
@@ -42,6 +43,7 @@ async def run_search(
             "fetch": deepseek.fetch,
             "get": http.get,
             "read_excel": ExcelSDK().read_excel,
+            "read_pdf": PDFSDK().read_pdf,
         }
         async with MontyRuntime.open(functions) as runtime:
             agent = Agent(
@@ -60,7 +62,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
         cfg = AgentConfig.from_env(model=args.model)
         summary = await run_search(args.task, cfg, args.max_steps, on_step=print_step)
     except ModuleNotFoundError as exc:
-        if exc.name not in {"pydantic_monty", "httpx", "aiohttp", "openpyxl", "defusedxml"}:
+        if exc.name not in {"pydantic_monty", "httpx", "aiohttp", "openpyxl", "defusedxml", "pypdf"}:
             raise
         print("Search tools require: uv sync --extra search", file=sys.stderr)
         return 2

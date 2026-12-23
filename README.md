@@ -76,10 +76,11 @@ The [search CLI](src/agent_core/cli/search.py) exposes a single tool, `exec(code
 | `await fetch(url)` | Returns the page body as Markdown. |
 | `await get(url)` | Downloads up to 5 MB from an HTTP(S) URL. Returns the final URL, status, lowercase headers and body bytes in `content`. |
 | `await read_excel(content)` | Reads XLSX bytes from `response["content"]` or a file. Returns a dictionary of sheet names to rows, including headers. |
+| `await read_pdf(content)` | Extracts text from PDF bytes in page order. Pages without extractable text return `""`. No OCR. |
 | `open()` and `pathlib.Path` | Read and write files in a private 50 MB in-memory filesystem for this run. |
 | `print(value)` | Sends standard output to the model. Long output is truncated while the original variables remain intact. |
 
-`read_excel()` parses one workbook at a time per run in a separate process. It raises an exception on invalid files or when a limit is exceeded (5 MB input, 50 MB declared uncompressed size, 100,000 cells across sheets, 8 MB JSON output, 10 seconds per parse).
+`read_excel()` and `read_pdf()` each parse one file at a time per run in a separate process. Both raise on invalid files or limits (5 MB input, 8 MB JSON output, 10 seconds per parse). Workbooks are limited to 50 MB declared uncompressed size and 100,000 cells across sheets. PDFs must be unencrypted and have at most 500 pages.
 
 `get()` uses `HTTP_PROXY` or `HTTPS_PROXY` according to the URL scheme at each hop. It connects directly if the corresponding variable is unset. It ignores `NO_PROXY` and `ALL_PROXY`. Local and private addresses are reachable when the host or proxy allows them.
 

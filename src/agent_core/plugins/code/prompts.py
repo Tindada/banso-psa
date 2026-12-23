@@ -46,6 +46,14 @@ async def read_excel(content: bytes) -> dict[str, list[list[str | int | float | 
     10 seconds per parse). One workbook is parsed at a time.
     """
     ...
+
+async def read_pdf(content: bytes) -> list[str]:
+    """Extract text from PDF bytes, one string per page. pages[0] is the first page.
+    No OCR. Images are skipped and pages without extractable text return "".
+    Raises on invalid or encrypted files or limits (5 MB input, 500 pages, 8 MB result,
+    10 seconds per parse). One PDF is parsed at a time.
+    """
+    ...
 ```
 
 Use asyncio.gather() for independent requests. search() and fetch() share a limit of 8 concurrent requests. get() has a separate limit of 8.
