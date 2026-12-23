@@ -27,6 +27,15 @@ Both commands accept `--model` and `--max-steps`. Set `LLM_API_BASE` in `.env` f
 
 ## DeepSearchQA
 
+Results on 100 questions with DeepSeek-V4.1-Flash-1214. Changes are relative to Web Baseline.
+
+| Version | F1 | Fully correct | Cached input / question | Uncached input / question | Total tokens / question |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Web Baseline | 88.99% | 75% | 1,111,615 | 56,453 | 1,177,989 |
+| SAC `759bfd9` (uncapped) | 92.60% (+3.61 pp) | 84% (+9.00 pp) | 498,424 (-55.16%) | 29,128 (-48.40%) | 537,119 (-54.40%) |
+
+### Run the benchmark
+
 Use a prepared selection from banso-dsh. The batch reads the answer hash from `source.json` and sends only the question to each fresh agent. Answering and judging incur API charges.
 
 ```bash
