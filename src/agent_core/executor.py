@@ -1,17 +1,10 @@
 """Model-facing tool assembly and sequential batch execution."""
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 from agent_core.models import ToolCall, ToolResult
 from agent_core.tools import ToolProvider
-
-
-@dataclass
-class ExecutionResult:
-    results: list[ToolResult]
-    error: Exception | None = None
 
 
 class Executor:
@@ -31,8 +24,8 @@ class Executor:
     def tools(self) -> list[dict[str, Any]]:
         return list(self._tools)
 
-    async def execute_batch(self, calls: list[ToolCall]) -> ExecutionResult:
-        results: list[ToolResult] = []
+    async def execute_batch(self, calls: Sequence[ToolCall]) -> AsyncIterator[ToolResult]:
+        """Yield results in call order. A fatal error stops iteration immediately."""
         for call in calls:
             error = call.parse_error
             if error or call.name not in self._routes:
@@ -43,12 +36,7 @@ class Executor:
                     content=f"Invalid arguments: {error}" if error else f"Unknown tool: {call.name}",
                 )
             else:
-                try:
-                    result = await self._routes[call.name].execute(call)
-                    if result.tool_call_id != call.id or result.name != call.name:
-                        raise ValueError(f"Mismatched tool result for {call.id}")
-                except Exception as exc:
-                    return ExecutionResult(results, error=exc)
-            results.append(result)
-
-        return ExecutionResult(results)
+                result = await self._routes[call.name].execute(call)
+                if result.tool_call_id != call.id or result.name != call.name:
+                    raise ValueError(f"Mismatched tool result for {call.id}")
+            yield result

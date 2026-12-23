@@ -55,14 +55,15 @@ async def batch(
 
     for case in cases[len(rows):]:
         print(f"[{len(rows) + 1}/{len(cases)}] Case {case['id']}", flush=True)
-        summary = await run_search(case["question"], config, max_steps, runs_dir=output / "traces")
-        if summary.status == "interrupted":
-            return 130
+        summary, session_dir = await run_search(
+            case["question"], config, max_steps, runs_dir=output / "traces"
+        )
         status = summary.status
         if status == "completed":
             status = "ok" if (summary.final_answer or "").strip() else "empty_answer"
         rows.append({
             **summary.model_dump(exclude={"task", "final_answer", "status"}),
+            "run_dir": str(session_dir),
             "id": case["id"],
             "answer_type": case["answer_type"],
             "status": status,

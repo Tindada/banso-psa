@@ -1,28 +1,31 @@
 import argparse
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from agent_core.agent import Agent
+from agent_core.agent import DEFAULT_MAX_STEPS, Agent
 from agent_core.config import AgentConfig
 from agent_core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
 from agent_core.executor import Executor
 from agent_core.llm.client import LLMClient
-from agent_core.models import RunSummary, StepRecord
+from agent_core.models import StepRecord
 from agent_core.plugins.code.prompts import SEARCH_PROMPT
+from agent_core.summary import RunSummary, summarize
+from agent_core.trace import TraceSession
 
 from .common import parser_for, print_step, print_summary, run_cli
 
 
-async def run_search(
-    task: str,
+@asynccontextmanager
+async def create_search_session(
     config: AgentConfig,
-    max_steps: int,
+    max_steps: int = DEFAULT_MAX_STEPS,
     *,
     runs_dir: str | Path = "runs",
     on_step: Callable[[StepRecord], None] | None = None,
-) -> RunSummary:
+) -> AsyncGenerator[tuple[Agent, TraceSession], None]:
     from agent_core.plugins.code.provider import CodeToolProvider
     from agent_core.plugins.code.runtime import MontyRuntime
     from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
@@ -51,16 +54,28 @@ async def run_search(
                 context_builder=SimpleContextBuilder(system_prompt=f"{SYSTEM_PROMPT}\n{SEARCH_PROMPT}"),
                 llm=llm,
                 max_steps=max_steps,
-                runs_dir=runs_dir,
                 on_step=on_step,
             )
-            return await agent.run(task=task)
+            yield agent, TraceSession(runs_dir)
+
+
+async def run_search(
+    task: str,
+    config: AgentConfig,
+    max_steps: int,
+    *,
+    runs_dir: str | Path = "runs",
+    on_step: Callable[[StepRecord], None] | None = None,
+) -> tuple[RunSummary, Path]:
+    async with create_search_session(config, max_steps, runs_dir=runs_dir, on_step=on_step) as (agent, session):
+        result = await agent.run(task, session)
+        return summarize(session.history, result.run_id), session.session_dir
 
 
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
         cfg = AgentConfig.from_env(model=args.model)
-        summary = await run_search(args.task, cfg, args.max_steps, on_step=print_step)
+        summary, session_dir = await run_search(args.task, cfg, args.max_steps, on_step=print_step)
     except ModuleNotFoundError as exc:
         if exc.name not in {"pydantic_monty", "httpx", "aiohttp", "openpyxl", "defusedxml", "pypdf"}:
             raise
@@ -69,7 +84,7 @@ async def _run_cli(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
-    return print_summary(summary)
+    return print_summary(summary, session_dir)
 
 
 def main() -> None:

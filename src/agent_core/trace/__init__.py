@@ -1,6 +1,3 @@
-from .recorder import StepSpan, TraceRun
+from .recorder import TraceSession, TraceWriteError, read_events
 
-__all__ = [
-    "StepSpan",
-    "TraceRun",
-]
+__all__ = ["TraceSession", "TraceWriteError", "read_events"]

@@ -1,9 +1,11 @@
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 
 from agent_core.agent import DEFAULT_MAX_STEPS
-from agent_core.models import RunSummary, StepRecord
+from agent_core.models import StepRecord
+from agent_core.summary import RunSummary
 
 
 def print_step(step: StepRecord) -> None:
@@ -20,7 +22,7 @@ def print_step(step: StepRecord) -> None:
     )
 
 
-def print_summary(summary: RunSummary) -> int:
+def print_summary(summary: RunSummary, session_dir: Path) -> int:
     print("\n" + "=" * 60)
     print(f"Status : {summary.status}")
     if summary.final_answer:
@@ -31,10 +33,8 @@ def print_summary(summary: RunSummary) -> int:
         f"Stats  : steps={summary.steps}, tokens={summary.total_prompt_tokens + summary.total_completion_tokens} "
         f"(cached={summary.total_cached_tokens}), cost=${summary.total_cost_usd:.5f}, time={summary.duration_s:.1f}s"
     )
-    print(f"Trace  : {summary.run_dir}")
+    print(f"Trace  : {session_dir}")
     print("=" * 60)
-    if summary.status == "interrupted":
-        return 130
     return 0 if summary.status == "completed" else 1
 
 

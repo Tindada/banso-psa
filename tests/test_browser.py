@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,8 +15,10 @@ from mcp import types as mcp_types
 from mcp.shared.exceptions import MCPError
 
 from agent_core import Agent, Executor
-from agent_core.models import LLMResponse, RunSummary, StepRecord, ToolCall
+from agent_core.models import LLMResponse, StepRecord, ToolCall
+from agent_core.trace import TraceSession, read_events
 from agent_core.cli import browser as cli
+from agent_core.plugins.browser import mcp_backend
 from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 from agent_core.plugins.browser.tools import validate_tool_call
 
@@ -83,6 +86,7 @@ def snapshot_file(tmp_path, monkeypatch):
 
 def test_observation_reads_snapshot_file_and_tabs(snapshot_file):
     backend = PlaywrightMCPBackend()
+    backend._output_dir = snapshot_file.parent
     raw_ref = (
         "### Open tabs\n"
         "- 0: [](about:blank)\n"
@@ -108,6 +112,7 @@ def test_observation_reads_snapshot_file_and_tabs(snapshot_file):
 def test_snapshot_stays_inside_output_directory(tmp_path, monkeypatch, via_symlink):
     monkeypatch.chdir(tmp_path)
     backend = PlaywrightMCPBackend()
+    backend._output_dir = tmp_path / ".playwright-mcp"
     path = tmp_path / "secret.yml"
     path.write_text("api_key: super-secret\n", encoding="utf-8")
     if via_symlink:
@@ -122,6 +127,7 @@ def test_snapshot_stays_inside_output_directory(tmp_path, monkeypatch, via_symli
 
 def test_snapshot_ignores_result_and_playwright_code(snapshot_file):
     backend = PlaywrightMCPBackend()
+    backend._output_dir = snapshot_file.parent
     raw_multi_section = (
         "### Result\n"
         "- Page URL: https://spoofed.example\n"
@@ -244,13 +250,13 @@ async def test_explicit_observation_history_after_navigation_failure(tmp_path, m
         LLMResponse(content="OK"),
     ])
     seen = []
-    agent = Agent(Executor([browser]), llm, runs_dir=tmp_path, on_step=seen.append)
-    summary = await agent.run("Compare pages")
+    agent = Agent(Executor([browser]), llm, on_step=seen.append)
+    session = TraceSession(tmp_path)
+    summary = await agent.run("Compare pages", session)
     assert summary.status == "completed"
     assert calls == ["browser_navigate", "browser_snapshot", "browser_tabs", "browser_snapshot"]
     assert not seen[0].tool_results[0].ok
-    records = [StepRecord.model_validate_json(line) for line in
-               (Path(summary.run_dir) / "trajectory.jsonl").read_text().splitlines()]
+    records = [e for e in read_events(session.path) if isinstance(e, StepRecord)]
     assert records == seen
     history = [msg for msg in llm.seen_messages[2] if msg["role"] == "tool"]
     assert [msg["tool_call_id"] for msg in history] == ["a", "b", "c", "d"]
@@ -293,9 +299,10 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
         assert llm.seen_messages[1][-1] == {
             "role": "tool", "tool_call_id": "g", "content": "navigation result",
         }
-        first = next(tmp_path.rglob("trajectory.jsonl")).read_text().splitlines()[0]
-        assert StepRecord.model_validate_json(first).tool_calls[0].id == "g"
-    assert RunSummary.model_validate_json(next(tmp_path.rglob("summary.json")).read_text()).task == "read"
+    events = read_events(next(tmp_path.rglob("events.jsonl")))
+    assert events[0].content == "read"
+    if navigate:
+        assert events[2].tool_calls[0].id == "g"
 
 
 def test_browser_tool_parameters():
@@ -321,3 +328,83 @@ async def test_type_forwards_submit(monkeypatch, submit):
         ToolCall(id="a", name="type", arguments={"ref": "e1", "text": "X", "submit": submit})
     )
     assert result.ok
+
+
+async def test_browser_session_keeps_connection_and_initial_url(tmp_path, monkeypatch):
+    opened, closed = [], []
+
+    async def enter(self):
+        opened.append(self)
+        return self
+
+    async def exit_browser(self, *args):
+        closed.append(self)
+
+    monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
+    monkeypatch.setattr(PlaywrightMCPBackend, "__aexit__", exit_browser)
+    llm = FakeLLM([LLMResponse(content="one"), LLMResponse(content="two")])
+    monkeypatch.setattr(cli, "LLMClient", lambda **kwargs: llm)
+    async with cli.create_browser_session(
+        cli.AgentConfig("fake"), url="https://test.local", runs_dir=tmp_path
+    ) as (agent, session):
+        await agent.run("open", session)
+        await agent.run("continue", session)
+        assert len(opened) == 1 and not closed
+        assert [m["content"] for m in llm.seen_messages[1] if m["role"] == "user"] == [
+            "Task: open\n\nStarting URL: https://test.local", "Task: continue",
+        ]
+    assert opened == closed
+
+
+async def test_browser_profiles_and_snapshot_directories_are_isolated(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    directories = []
+
+    @asynccontextmanager
+    async def transport(server):
+        assert "--isolated" in server.args
+        directories.append(Path(server.args[server.args.index("--output-dir") + 1]))
+        yield None, None
+
+    @asynccontextmanager
+    async def client(read, write):
+        yield SimpleNamespace(initialize=AsyncMock())
+
+    monkeypatch.setattr(mcp_backend, "stdio_client", transport)
+    monkeypatch.setattr(mcp_backend, "ClientSession", client)
+    root = tmp_path / ".playwright-mcp"
+    async with PlaywrightMCPBackend() as first:
+        snapshot = directories[0] / "page.yml"
+        snapshot.write_text("first session")
+        async with PlaywrightMCPBackend() as second:
+            assert directories[0] != directories[1]
+            assert all(path.parent == root for path in directories)
+            assert second._read_snapshot_file(str(snapshot)) is None
+        assert not directories[1].exists()
+        assert first._read_snapshot_file(str(snapshot)) == "first session"
+    assert list(root.iterdir()) == []
+
+
+async def test_browser_cleans_output_on_startup_failure(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / ".playwright-mcp"
+
+    @asynccontextmanager
+    async def transport(server):
+        directory = Path(server.args[server.args.index("--output-dir") + 1])
+        (directory / "partial.yml").write_text("partial")
+        try:
+            yield None, None
+        finally:
+            assert directory.is_dir()
+
+    @asynccontextmanager
+    async def client(read, write):
+        yield SimpleNamespace(initialize=AsyncMock(side_effect=RuntimeError("startup failed")))
+
+    monkeypatch.setattr(mcp_backend, "stdio_client", transport)
+    monkeypatch.setattr(mcp_backend, "ClientSession", client)
+    with pytest.raises(RuntimeError, match="startup failed"):
+        async with PlaywrightMCPBackend():
+            pytest.fail("Unexpected successful initialization")
+    assert list(root.iterdir()) == []

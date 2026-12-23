@@ -2,52 +2,74 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from agent_core.agent import Agent
+from agent_core.agent import DEFAULT_MAX_STEPS, Agent
 from agent_core.config import AgentConfig
 from agent_core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
 from agent_core.executor import Executor
 from agent_core.llm.client import LLMClient
+from agent_core.models import StepRecord
+from agent_core.summary import summarize
+from agent_core.trace import TraceSession
 
 from .common import parser_for, print_step, print_summary, run_cli
 
-BROWSER_PROMPT = """If a starting URL is provided, navigate to it first.
+BROWSER_PROMPT = """Navigate to the starting URL only on the first turn, if provided.
+On follow-up requests, observe the current page before interacting.
 Use observe() to inspect the page.
 Only use element refs from the latest snapshot."""
 
 
-async def _run_cli(args: argparse.Namespace) -> int:
-    try:
-        from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
-    except ModuleNotFoundError as exc:
-        if exc.name != "mcp":
-            raise
-        print("Browser tools require MCP. Run: uv sync --extra browser", file=sys.stderr)
-        return 2
+@asynccontextmanager
+async def create_browser_session(
+    config: AgentConfig,
+    max_steps: int = DEFAULT_MAX_STEPS,
+    *,
+    url: str | None = None,
+    headless: bool = False,
+    runs_dir: str | Path = "runs",
+    on_step: Callable[[StepRecord], None] | None = None,
+) -> AsyncGenerator[tuple[Agent, TraceSession], None]:
+    from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 
+    llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
+    async with PlaywrightMCPBackend(headless=headless) as browser:
+        agent = Agent(
+            executor=Executor([browser]),
+            context_builder=SimpleContextBuilder(
+                system_prompt=f"{SYSTEM_PROMPT}\n{BROWSER_PROMPT}",
+                user_context=f"Starting URL: {url}" if url else "",
+            ),
+            llm=llm,
+            max_steps=max_steps,
+            on_step=on_step,
+        )
+        yield agent, TraceSession(runs_dir)
+
+
+async def _run_cli(args: argparse.Namespace) -> int:
     try:
         cfg = AgentConfig.from_env(model=args.model)
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
-    llm = LLMClient(model=cfg.model, api_key=cfg.api_key, api_base=cfg.api_base)
-
     print(f"Starting browser ({'headless' if args.headless else 'headed'})...", flush=True)
-    async with PlaywrightMCPBackend(headless=args.headless) as browser:
-        agent = Agent(
-            executor=Executor([browser]),
-            context_builder=SimpleContextBuilder(
-                system_prompt=f"{SYSTEM_PROMPT}\n{BROWSER_PROMPT}",
-                user_context=f"Starting URL: {args.url}" if args.url else "",
-            ),
-            llm=llm,
-            max_steps=args.max_steps,
-            on_step=print_step,
-        )
-        summary = await agent.run(task=args.task)
-
-    return print_summary(summary)
+    try:
+        async with create_browser_session(
+            cfg, args.max_steps, url=args.url, headless=args.headless, on_step=print_step
+        ) as (agent, session):
+            result = await agent.run(args.task, session)
+            summary = summarize(session.history, result.run_id)
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp":
+            raise
+        print("Browser tools require MCP. Run: uv sync --extra browser", file=sys.stderr)
+        return 2
+    return print_summary(summary, session.session_dir)
 
 
 def main() -> None:

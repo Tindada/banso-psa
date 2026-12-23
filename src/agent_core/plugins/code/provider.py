@@ -7,7 +7,7 @@ from .runtime import EXEC_TIMEOUT, MAX_FILE_BYTES, SDK_TIMEOUT, MontyRuntime
 
 EXEC_DESCRIPTION = (
     "Execute Python code in a persistent Monty environment. "
-    "Variables, functions and files persist across calls within this task. "
+    "Variables, functions and files persist across calls within this session. "
     "Use open() or pathlib.Path to read and write files in a private in-memory filesystem "
     f"({MAX_FILE_BYTES // 1_000_000} MB total). The working directory is /.\n\n"
     "Use Python to inspect, filter, transform and aggregate stored data. "

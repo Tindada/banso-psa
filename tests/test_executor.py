@@ -20,12 +20,11 @@ async def test_routing_and_order():
     a, b = FakeProvider(), FakeProvider(name="other")
     executor = Executor([a, b])
     assert [s["function"]["name"] for s in executor.tools()] == ["echo", "other"]
-    empty = await executor.execute_batch([])
-    assert empty.results == [] and empty.error is None
+    assert [r async for r in executor.execute_batch([])] == []
     calls = [ToolCall(id=str(i), name=n) for i, n in enumerate(["echo", "other", "echo"])]
-    batch = await executor.execute_batch(calls)
+    results = [r async for r in executor.execute_batch(calls)]
     assert a.executed == ["0", "2"] and b.executed == ["1"]
-    assert [r.tool_call_id for r in batch.results] == ["0", "1", "2"]
+    assert [r.tool_call_id for r in results] == ["0", "1", "2"]
 
 
 async def test_failures_do_not_stop_batch():
@@ -36,21 +35,31 @@ async def test_failures_do_not_stop_batch():
         ToolCall(id="a", name="echo"),
         ToolCall(id="b", name="echo"),
     ]
-    batch = await Executor([provider]).execute_batch(calls)
-    assert batch.error is None
+    results = [r async for r in Executor([provider]).execute_batch(calls)]
     assert provider.executed == ["a", "b"]
-    assert [r.tool_call_id for r in batch.results] == [c.id for c in calls]
-    assert all(not r.ok and r.content for r in batch.results[:3])
-    assert batch.results[-1].ok
+    assert [r.tool_call_id for r in results] == [c.id for c in calls]
+    assert all(not r.ok and r.content for r in results[:3])
+    assert results[-1].ok
 
 
 async def test_cancel_propagates():
     provider = FakeProvider({"a": asyncio.CancelledError()})
     with pytest.raises(asyncio.CancelledError):
-        await Executor([provider]).execute_batch([ToolCall(id="a", name="echo")])
+        await anext(Executor([provider]).execute_batch([ToolCall(id="a", name="echo")]))
 
 
 async def test_mismatched_result_is_fatal():
     provider = FakeProvider({"a": ToolResult(tool_call_id="other", name="echo", ok=True, content="OK")})
-    batch = await Executor([provider]).execute_batch([ToolCall(id="a", name="echo")])
-    assert isinstance(batch.error, ValueError) and "Mismatched" in str(batch.error)
+    with pytest.raises(ValueError, match="Mismatched"):
+        await anext(Executor([provider]).execute_batch([ToolCall(id="a", name="echo")]))
+
+
+async def test_yields_before_executing_next_call_and_stops_on_error():
+    provider = FakeProvider({"b": BrokenPipeError("disconnected")})
+    calls = [ToolCall(id=i, name="echo") for i in ("a", "b", "c")]
+    stream = Executor([provider]).execute_batch(calls)
+    assert (await anext(stream)).tool_call_id == "a"
+    assert provider.executed == ["a"]
+    with pytest.raises(BrokenPipeError, match="disconnected"):
+        await anext(stream)
+    assert provider.executed == ["a", "b"]

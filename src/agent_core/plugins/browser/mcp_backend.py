@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import tempfile
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
@@ -110,18 +111,21 @@ class PlaywrightMCPBackend:
         self.headless = headless
         self.init_timeout = init_timeout
         self.tool_timeout = tool_timeout
-        self._output_dir = Path(".playwright-mcp").resolve()
+        self._output_dir: Path | None = None
         self._stack: AsyncExitStack | None = None
         self._session: ClientSession | None = None
 
     async def __aenter__(self) -> PlaywrightMCPBackend:
-        args = ["-y", DEFAULT_MCP_PACKAGE, "--output-dir", str(self._output_dir)]
-        if self.headless:
-            args.append("--headless")
-
-        server = StdioServerParameters(command="npx", args=args)
+        root = Path(".playwright-mcp").resolve()
+        root.mkdir(parents=True, exist_ok=True)
         stack = AsyncExitStack()
         try:
+            output_dir = stack.enter_context(tempfile.TemporaryDirectory(prefix="session-", dir=root))
+            args = ["-y", DEFAULT_MCP_PACKAGE, "--isolated", "--output-dir", output_dir]
+            if self.headless:
+                args.append("--headless")
+
+            server = StdioServerParameters(command="npx", args=args)
             read, write = await stack.enter_async_context(stdio_client(server))
             session = await stack.enter_async_context(ClientSession(read, write))
             await asyncio.wait_for(session.initialize(), timeout=self.init_timeout)
@@ -129,15 +133,19 @@ class PlaywrightMCPBackend:
             await stack.aclose()
             raise
 
+        self._output_dir = Path(output_dir)
         self._stack = stack
         self._session = session
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         if self._stack is not None:
-            await self._stack.aclose()
-            self._stack = None
-            self._session = None
+            try:
+                await self._stack.aclose()
+            finally:
+                self._stack = None
+                self._session = None
+                self._output_dir = None
 
     def _require_session(self) -> ClientSession:
         if self._session is None:
@@ -155,6 +163,8 @@ class PlaywrightMCPBackend:
 
     def _read_snapshot_file(self, raw_path: str) -> str | None:
         """Read a snapshot file only if it resolves inside self._output_dir."""
+        if self._output_dir is None:
+            return None
         try:
             candidate = Path(raw_path.strip()).resolve()
             if not candidate.is_relative_to(self._output_dir) or not candidate.is_file():

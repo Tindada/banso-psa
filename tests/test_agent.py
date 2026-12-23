@@ -5,57 +5,43 @@ from pathlib import Path
 
 import pytest
 
-from agent_core.executor import Executor
+from agent_core import Agent, Executor, TraceSession
 from agent_core.config import AgentConfig
-from agent_core.agent import Agent
-from agent_core.models import LLMResponse, StepRecord, ToolCall, ToolResult, UsageStats
+from agent_core.models import LLMResponse, StepRecord, ToolCall, ToolResult
+from agent_core.trace import read_events
 
 from .fakes import FakeProvider, FakeLLM
 
 
-async def test_first_tool_free_reply_finishes(tmp_path):
-    llm = FakeLLM([LLMResponse(content="OK", usage=UsageStats(completion_tokens=7))])
-    seen = []
-    agent = Agent(Executor([]), llm, max_steps=1, runs_dir=tmp_path, on_step=seen.append)
-    summary = await agent.run("Reply")
-    assert summary.status == "completed" and summary.steps == 1
-    assert summary.final_answer == "OK"
-    assert summary.total_completion_tokens == 7
-    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
-    assert seen == [record]
-    assert record.assistant_content == "OK"
-    assert record.tool_calls == record.tool_results == []
-
-
-@pytest.mark.parametrize("content", ["", None])
-async def test_empty_reply_preserves_original_content(tmp_path, content):
+@pytest.mark.parametrize("content", ["OK", "", None])
+async def test_tool_free_reply_finishes_and_preserves_original_content(tmp_path, content):
     llm = FakeLLM([LLMResponse(content=content)])
-    summary = await Agent(Executor([]), llm, max_steps=1, runs_dir=tmp_path).run("Reply")
-    assert summary.status == "completed" and summary.final_answer == ""
-    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
+    session = TraceSession(tmp_path)
+    result = await Agent(Executor([]), llm, max_steps=1).run("Reply", session)
+    assert result.status == "completed" and result.final_answer == (content or "")
+    (record,) = (event for event in session.history if isinstance(event, StepRecord))
     assert record.assistant_content == content
+    assert record.tool_calls == record.tool_results == ()
 
 
-async def test_fatal_error_persisted_by_trace_context_managers(tmp_path: Path) -> None:
+async def test_failed_run_records_error(tmp_path: Path) -> None:
     llm = FakeLLM(responses=[RuntimeError("API key invalid")])
 
-    agent = Agent(executor=Executor([]), llm=llm, max_steps=5, runs_dir=tmp_path)
-    summary = await agent.run("Test failure handling")
+    agent = Agent(executor=Executor([]), llm=llm, max_steps=5)
+    session = TraceSession(tmp_path)
+    result = await agent.run("Test failure handling", session)
 
-    assert summary.status == "failed"
-    assert summary.error and summary.error.count("RuntimeError: API key invalid") == 1
-    assert summary.steps == 1
+    assert result.status == "failed"
+    assert result.error and result.error.count("RuntimeError: API key invalid") == 1
 
-    run_dir = Path(summary.run_dir)
-    step_json = json.loads((run_dir / "trajectory.jsonl").read_text(encoding="utf-8").strip())
-    assert "API key invalid" in step_json["fatal_error"]
-    summary_json = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary_json["status"] == "failed"
+    step, end = read_events(session.path)[-2:]
+    assert "API key invalid" in step.fatal_error
+    assert end == result
 
 
-def test_rejects_zero_max_steps(tmp_path):
+def test_rejects_zero_max_steps():
     with pytest.raises(ValueError, match="max_steps"):
-        Agent(Executor([]), FakeLLM([]), max_steps=0, runs_dir=tmp_path)
+        Agent(Executor([]), FakeLLM([]), max_steps=0)
 
 
 async def test_on_step_error_isolation(tmp_path, capsys):
@@ -68,13 +54,13 @@ async def test_on_step_error_isolation(tmp_path, capsys):
         executor=Executor([]),
         llm=llm,
         max_steps=5,
-        runs_dir=tmp_path,
         on_step=broken_callback,
     )
-    summary = await agent.run("Test callback isolation")
+    session = TraceSession(tmp_path)
+    result = await agent.run("Test callback isolation", session)
     assert "UI print failed" in capsys.readouterr().err
-    assert summary.status == "completed"
-    assert summary.final_answer == "OK"
+    assert result.status == "completed"
+    assert result.final_answer == "OK"
 
 
 def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,10 +88,10 @@ def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_agent_recovers_from_invalid_tool_json(tmp_path: Path) -> None:
     bad = ToolCall(id="bad", name="echo", parse_error="Malformed JSON arguments: bad json")
     llm = FakeLLM([LLMResponse(tool_calls=[bad]), LLMResponse(content="OK")])
-    agent = Agent(Executor([]), llm, max_steps=2, runs_dir=tmp_path)
-    summary = await agent.run("Test tool parse error recovery")
-    assert summary.status == "completed"
-    assert summary.steps == 2
+    agent = Agent(Executor([]), llm, max_steps=2)
+    session = TraceSession(tmp_path)
+    result = await agent.run("Test tool parse error recovery", session)
+    assert result.status == "completed"
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
     assert "Malformed JSON arguments" in tool_msgs[0]["content"]
 
@@ -117,54 +103,28 @@ async def test_partial_results_persist_on_disconnect(tmp_path: Path) -> None:
         ToolCall(id="a", name="echo", arguments={"text": "hello"}),
         ToolCall(id="b", name="echo", arguments={"text": "bye"}),
     ]
-    agent = Agent(Executor([provider]), FakeLLM([LLMResponse(tool_calls=calls)]), runs_dir=tmp_path)
-    summary = await agent.run("Echo text")
-    assert summary.status == "failed" and summary.steps == 1
-    record = StepRecord.model_validate_json((Path(summary.run_dir) / "trajectory.jsonl").read_text())
-    assert record.tool_results == [first]
+    agent = Agent(Executor([provider]), FakeLLM([LLMResponse(tool_calls=calls)]))
+    session = TraceSession(tmp_path)
+    result = await agent.run("Echo text", session)
+    assert result.status == "failed"
+    record = read_events(session.path)[2]
+    messages = agent.context_builder.build(session.history)
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert record.tool_results == (first,)
     assert record.fatal_error == "BrokenPipeError: provider disconnected"
 
 
-@pytest.mark.parametrize("finish", [True, False])
-async def test_last_step_with_or_without_tools(tmp_path: Path, finish: bool) -> None:
-    provider = FakeProvider()
-    llm = FakeLLM([
-        LLMResponse(content="Checking", tool_calls=[ToolCall(id="a", name="echo")]),
-        LLMResponse(content="Final") if finish else LLMResponse(tool_calls=[ToolCall(id="b", name="echo")]),
-    ])
+async def test_callback_receives_committed_record(tmp_path: Path) -> None:
+    session = TraceSession(tmp_path)
     seen = []
-    agent = Agent(Executor([provider]), llm, max_steps=2, runs_dir=tmp_path, on_step=seen.append)
-    summary = await agent.run("test")
-    assert len(seen) == summary.steps == 2
-    assert provider.executed == (["a"] if finish else ["a", "b"])
-    assert summary.status == ("completed" if finish else "max_steps")
-    assert summary.final_answer == ("Final" if finish else None)
 
+    def observe(step: StepRecord) -> None:
+        seen.append((step, session.history[-1]))
 
-async def test_callback_cannot_rewrite_committed_history(tmp_path: Path) -> None:
-    edited = []
-
-    def edit_step(step: StepRecord) -> None:
-        if step.step == 1:
-            step.tool_calls[0].arguments.clear()
-            step.usage.prompt_tokens = 0
-            edited.append(step.step)
-
-    provider = FakeProvider({
-        "a": ToolResult(tool_call_id="a", name="echo", ok=True, content="hello"),
-    })
-    echo = ToolCall(id="a", name="echo", arguments={"text": "hello"})
-    llm = FakeLLM([
-        LLMResponse(tool_calls=[echo], usage=UsageStats(prompt_tokens=7)),
-        LLMResponse(content="finished"),
-    ])
-    agent = Agent(Executor([provider]), llm, runs_dir=tmp_path, on_step=edit_step)
-    summary = await agent.run("test")
-
-    assert edited == [1]
-    prior = next(m for m in llm.seen_messages[1] if m["role"] == "assistant")
-    assert json.loads(prior["tool_calls"][0]["function"]["arguments"]) == {"text": "hello"}
-    assert summary.total_prompt_tokens == 7
+    llm = FakeLLM([LLMResponse(content="finished")])
+    await Agent(Executor([]), llm, on_step=observe).run("test", session)
+    [(step, committed)] = seen
+    assert step is committed
 
 
 async def test_echo_round_trip_replays_tool_result(tmp_path):
@@ -172,10 +132,51 @@ async def test_echo_round_trip_replays_tool_result(tmp_path):
         LLMResponse(tool_calls=[ToolCall(id="a", name="echo", arguments={"text": "hello"})]),
         LLMResponse(content="OK"),
     ])
-    summary = await Agent(Executor([FakeProvider()]), llm, runs_dir=tmp_path).run("Repeat hello")
-    assert summary.status == "completed" and summary.steps == 2
+    session = TraceSession(tmp_path)
+    result = await Agent(Executor([FakeProvider()]), llm).run("Repeat hello", session)
+    assert result.status == "completed"
     messages = llm.seen_messages[1]
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
     assert messages[1]["content"] == "Task: Repeat hello"
-    assert messages[2]["tool_calls"][0]["id"] == "a"
+    call = messages[2]["tool_calls"][0]
+    assert call["id"] == "a"
+    assert json.loads(call["function"]["arguments"]) == {"text": "hello"}
     assert messages[-1] == {"role": "tool", "tool_call_id": "a", "content": "hello"}
+
+
+async def test_continue_after_max_steps(tmp_path):
+    def echo(text):
+        return LLMResponse(tool_calls=[ToolCall(id=text, name="echo", arguments={"text": text})])
+
+    llm = FakeLLM([
+        LLMResponse(content="ready"),
+        echo("a"), echo("b"),
+        echo("c"), LLMResponse(content="done"),
+    ])
+    provider = FakeProvider()
+    steps = []
+    agent = Agent(Executor([provider]), llm, max_steps=2, on_step=steps.append)
+    session = TraceSession(tmp_path)
+
+    first = await agent.run("start", session)
+    limited = await agent.run("collect", session)
+    resumed = await agent.run("continue", session)
+
+    assert [first.status, limited.status, resumed.status] == ["completed", "max_steps", "completed"]
+    assert limited.final_answer is None and resumed.final_answer == "done"
+    assert provider.executed == ["a", "b", "c"]
+    assert [(s.run_id, s.step) for s in steps] == [
+        (first.run_id, 1), (limited.run_id, 1), (limited.run_id, 2),
+        (resumed.run_id, 1), (resumed.run_id, 2),
+    ]
+
+    # The first request of the third turn includes both completed tool exchanges.
+    messages = llm.seen_messages[-2]
+    assert [m["content"] for m in messages if m["role"] == "user"] == [
+        "Task: start", "Task: collect", "Task: continue",
+    ]
+    assert messages[2]["content"] == "ready"
+    assert [m["tool_calls"][0]["id"] for m in messages if "tool_calls" in m] == ["a", "b"]
+    assert [(m["tool_call_id"], m["content"]) for m in messages if m["role"] == "tool"] == [
+        ("a", "a"), ("b", "b"),
+    ]

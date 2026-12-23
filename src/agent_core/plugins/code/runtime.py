@@ -1,4 +1,4 @@
-"""One persistent Monty session per run, with fresh output for each execution."""
+"""One persistent Monty session per conversation, with fresh output for each execution."""
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable, Mapping
@@ -45,6 +45,7 @@ class Output:
 class MontyRuntime:
     def __init__(self, session: AsyncMontySession, functions: Mapping[str, Callable]):
         self.session = session
+        self._invalid = False
         self.functions = functions
         self.fs = OSAccess(max_total_file_bytes=MAX_FILE_BYTES)
 
@@ -64,6 +65,8 @@ class MontyRuntime:
                 yield cls(session, functions or {})
 
     async def execute(self, code: str) -> tuple[bool, Output]:
+        if self._invalid:
+            raise RuntimeError("Monty session invalidated. Open a new session.")
         output = Output()
         try:
             async with asyncio.timeout(EXEC_TIMEOUT):
@@ -77,7 +80,10 @@ class MontyRuntime:
             error = str(exc)[:2000]
             output.content = "\n".join(filter(None, [output.content, error]))
             return False, output
+        except asyncio.CancelledError:
+            self._invalid = True
+            raise
         except TimeoutError as exc:
-            # Cancelling a feed can invalidate the session.
+            self._invalid = True
             raise RuntimeError(f"Monty execution exceeded {EXEC_TIMEOUT} seconds") from exc
         return True, output

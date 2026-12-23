@@ -1,13 +1,12 @@
 import asyncio
-import json
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 
 pytest.importorskip("pydantic_monty")
 
-from agent_core.agent import Agent
+from agent_core import Agent, TraceSession
+from agent_core.trace import read_events
 from agent_core.executor import Executor
 from agent_core.models import LLMResponse, ToolCall
 from agent_core.plugins.code import runtime as code_runtime
@@ -43,16 +42,17 @@ async def test_agent_reuses_pages_but_replays_only_stdout(tmp_path):
     async with MontyRuntime.open({"fetch": fetch}) as runtime:
         executor = Executor([CodeToolProvider(runtime)])
         assert [t["function"]["name"] for t in executor.tools()] == ["exec"]
-        summary = await Agent(executor, llm, runs_dir=tmp_path).run("task")
+        session = TraceSession(tmp_path)
+        summary = await Agent(executor, llm).run("task", session)
     assert summary.status == "completed"
     messages = [m for m in llm.seen_messages[-1] if m["role"] == "tool"]
     assert [m["content"] for m in messages] == ["2\n", "source=b"]
     assert all("meta" not in m for m in messages)
-    trace = (Path(summary.run_dir) / "trajectory.jsonl").read_text().splitlines()
-    calls = json.loads(trace[0])["tool_results"][0]["meta"]["sdk_calls"]
+    trace = read_events(session.path)[2:]
+    calls = trace[0].tool_results[0].meta["sdk_calls"]
     assert [c["args"]["url"] for c in calls] == started
     assert all(c["name"] == "fetch" for c in calls)
-    assert "sdk_calls" not in json.loads(trace[1])["tool_results"][0]["meta"]
+    assert "sdk_calls" not in trace[1].tool_results[0].meta
     async with MontyRuntime.open() as other:
         ok, output = await other.execute("print(pages)")
         assert not ok and "NameError" in output.content
@@ -76,7 +76,7 @@ async def test_output_budget_per_exec():
         assert tail.meta == {"output_chars": 4, "truncated": False}
 
 
-async def test_files_persist_only_within_a_run():
+async def test_files_persist_only_within_a_session():
     async with MontyRuntime.open() as runtime:
         ok, output = await runtime.execute(
             'from pathlib import Path\nPath("page.md").write_text("saved")'
@@ -118,11 +118,11 @@ async def test_recoverable_errors_and_permissions():
             'def !', 'import socket',
             'len("a" * 80000000)', 'print(42)',
         ])]
-        batch = await Executor([CodeToolProvider(runtime)]).execute_batch(calls)
-        assert batch.error is None
-        assert [r.ok for r in batch.results] == [False] * 3 + [True]
-        assert "MemoryError" in batch.results[2].content
-        assert batch.results[-1].content == "42\n"
+        executor = Executor([CodeToolProvider(runtime)])
+        results = [r async for r in executor.execute_batch(calls)]
+        assert [r.ok for r in results] == [False] * 3 + [True]
+        assert "MemoryError" in results[2].content
+        assert results[-1].content == "42\n"
 
 
 async def test_sdk_deadline_shared_across_functions_and_reset_per_exec(monkeypatch):
@@ -175,10 +175,11 @@ async def test_hard_timeout_stops_batch(monkeypatch):
 
     async with MontyRuntime.open({"slow": slow}) as runtime:
         executor = Executor([CodeToolProvider(runtime)])
-        batch = await executor.execute_batch([call("await slow()"), call("print(1)", "2")])
-        assert isinstance(batch.error, RuntimeError)
-        assert "Monty execution exceeded" in str(batch.error)
-        assert not batch.results
+        calls = [call("await slow()"), call("print(1)", "2")]
+        with pytest.raises(RuntimeError, match="Monty execution exceeded"):
+            await anext(executor.execute_batch(calls))
+        with pytest.raises(RuntimeError, match="invalidated"):
+            await runtime.execute("print(1)")
 
 
 async def test_session_loss_stops_run(tmp_path):
@@ -186,6 +187,6 @@ async def test_session_loss_stops_run(tmp_path):
     session.feed_run.side_effect = ConnectionError("worker lost")
     provider = CodeToolProvider(MontyRuntime(session, {}))
     llm = FakeLLM([LLMResponse(tool_calls=[call("1"), call("2", "2")])])
-    summary = await Agent(Executor([provider]), llm, runs_dir=tmp_path).run("task")
+    summary = await Agent(Executor([provider]), llm).run("task", TraceSession(tmp_path))
     assert summary.status == "failed" and "worker lost" in summary.error
     session.feed_run.assert_awaited_once()

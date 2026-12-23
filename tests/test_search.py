@@ -90,3 +90,18 @@ async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
                 assert "secret" not in output.content
             ok, output = await runtime.execute('print(await search("none"))')
             assert ok and output.content == "[]\n"
+
+
+async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
+    llm = FakeLLM([
+        LLMResponse(tool_calls=[ToolCall(id="a", name="exec", arguments={"code": "n = 41"})]),
+        LLMResponse(content="stored"),
+        LLMResponse(tool_calls=[ToolCall(id="b", name="exec", arguments={"code": "print(n + 1)"})]),
+        LLMResponse(content="42"),
+    ])
+    monkeypatch.setattr(search, "LLMClient", lambda **kwargs: llm)
+    async with search.create_search_session(search.AgentConfig("fake"), runs_dir=tmp_path) as (agent, session):
+        assert (await agent.run("store", session)).status == "completed"
+        assert (await agent.run("increment", session)).final_answer == "42"
+        assert llm.seen_messages[-1][-1]["content"].strip() == "42"

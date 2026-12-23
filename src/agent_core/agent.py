@@ -1,16 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import sys
-from pathlib import Path
+import time
+import traceback
+import uuid
 from typing import TYPE_CHECKING, Callable
 
 from agent_core.context.builder import ContextBuilder, SimpleContextBuilder
 from agent_core.executor import Executor
-from agent_core.models import (
-    RunSummary,
-    StepRecord,
-)
-from agent_core.trace.recorder import TraceRun
+from agent_core.models import RunFinished, RunStarted, RunStatus, StepRecord, UserMessage
+from agent_core.trace import TraceSession, TraceWriteError
 
 if TYPE_CHECKING:
     from agent_core.llm.client import LLMClient
@@ -27,7 +27,6 @@ class Agent:
         llm: LLMClient,
         context_builder: ContextBuilder | None = None,
         max_steps: int = DEFAULT_MAX_STEPS,
-        runs_dir: str | Path = "runs",
         on_step: Callable[[StepRecord], None] | None = None,
     ) -> None:
         if max_steps < 1:
@@ -36,39 +35,56 @@ class Agent:
         self.llm = llm
         self.context_builder = context_builder or SimpleContextBuilder()
         self.max_steps = max_steps
-        self.runs_dir = runs_dir
         self.on_step = on_step
 
-    async def run(self, task: str) -> RunSummary:
-        async with TraceRun(
-            task=task,
-            model=self.llm.model,
-            base_dir=self.runs_dir,
-            swallow_errors=True,
-        ) as trace_run:
-            tools = self.executor.tools()
-            for step_idx in range(1, self.max_steps + 1):
-                async with trace_run.step(step_idx) as step:
-                    messages = self.context_builder.build(task, trace_run.history)
-                    response = await self.llm.complete(messages, tools)
-                    step.record_llm(response)
+    async def run(self, task: str, session: TraceSession) -> RunFinished:
+        async with session.run_lock:
+            run_id = uuid.uuid4().hex
+            start = time.perf_counter()
+            session.append(UserMessage(run_id=run_id, content=task))
+            session.append(RunStarted(run_id=run_id, model=self.llm.model))
 
-                    execution = await self.executor.execute_batch(response.tool_calls)
-                    step.record_tool_results(execution.results)
-                    if execution.error is not None:
-                        raise execution.error
+            def finish(status: RunStatus, *, answer: str | None = None, error: str | None = None) -> RunFinished:
+                event = RunFinished(
+                    run_id=run_id, status=status, final_answer=answer, error=error,
+                    duration_s=round(time.perf_counter() - start, 2),
+                )
+                session.append(event)
+                return event
 
-                if self.on_step:
-                    try:
-                        self.on_step(step.record.model_copy(deep=True))
-                    except Exception as exc:
-                        print(f"[on_step callback error] {exc}", file=sys.stderr)
+            try:
+                answer = await self._execute(session, run_id)
+            except TraceWriteError:
+                raise
+            except (asyncio.CancelledError, KeyboardInterrupt) as exc:
+                finish("interrupted", error=type(exc).__name__)
+                raise
+            except Exception as exc:
+                frames = "".join(traceback.format_tb(exc.__traceback__, limit=-2))
+                return finish("failed", error=f"{type(exc).__name__}: {exc}\n{frames}".rstrip())
 
-                if not response.tool_calls:
-                    trace_run.mark_completed(response.content or "")
-                    break
-            else:
-                trace_run.mark_max_steps()
+            if answer is None:
+                return finish("max_steps", error="Reached max_steps before a tool-free reply")
+            return finish("completed", answer=answer)
 
-        assert trace_run.summary is not None
-        return trace_run.summary
+    async def _execute(self, session: TraceSession, run_id: str) -> str | None:
+        tools = self.executor.tools()
+        for step_idx in range(1, self.max_steps + 1):
+            async with session.step(run_id, step_idx) as step:
+                messages = self.context_builder.build(session.history)
+                response = await self.llm.complete(messages, tools)
+                step.record_llm(response)
+
+                async for result in self.executor.execute_batch(response.tool_calls):
+                    step.record_tool_result(result)
+
+            if self.on_step:
+                assert step.record is not None
+                try:
+                    self.on_step(step.record)
+                except Exception as exc:
+                    print(f"[on_step callback error] {exc}", file=sys.stderr)
+
+            if not response.tool_calls:
+                return response.content or ""
+        return None
