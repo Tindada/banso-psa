@@ -12,7 +12,7 @@ Set `DEEPSEEK_API_KEY` for search and fetch. A `deepseek/` model using the defau
 uv run --extra web --extra search agent-web
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Use `--port 8080` to change the port or `--reload` to restart on Python edits. Restarting ends active sessions. Traces remain in `runs/web/<session_id>/events.jsonl` and may contain private data.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Use `--port 8080` to change the port or `--reload` to restart on Python edits. After a restart, you can browse saved conversations and send a message to resume in a fresh Python sandbox. Keep a single server process per trace directory. Traces in `runs/web/<session_id>/events.jsonl` may contain private data.
 
 For single tasks and interactive terminal chat, see [CLI commands](docs/cli.md).
 

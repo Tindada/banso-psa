@@ -1,17 +1,25 @@
 """Manage active Search conversations independently of FastAPI."""
 
 import asyncio
+import os
+import re
+import stat
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from pathlib import Path
 
 from agent_app.presets import open_search_agent
 from agent_core.agent import Agent
 from agent_core.config import AgentConfig
-from agent_core.models import RunFinished
+from agent_core.models import Event, RunFinished
 from agent_core.trace import TraceSession
 
 
 class SessionBusyError(RuntimeError):
+    pass
+
+
+class SessionHistoryError(RuntimeError):
     pass
 
 
@@ -29,32 +37,106 @@ class WebSession:
 
 
 class SessionManager:
-    def __init__(self):
+    def __init__(self, runs_dir: str | Path = "runs/web"):
+        self._root = Path(runs_dir).absolute()
         self._sessions: dict[str, WebSession] = {}
+        self._opening: set[str] = set()
 
-    async def create(self) -> str:
+    def _saved_session(self, session_id: str) -> tuple[Path, int]:
+        directory = self._root / session_id
+        if not re.fullmatch(r"[0-9a-f]{32}", session_id) or directory.is_symlink():
+            raise KeyError(session_id)
+        try:
+            info = (directory / "events.jsonl").lstat()
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            raise KeyError(session_id) from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise KeyError(session_id)
+        return directory, info.st_mtime_ns
+
+    def _load(self, session_id: str) -> TraceSession:
+        try:
+            directory, _ = self._saved_session(session_id)
+            return TraceSession.load(directory)
+        except FileNotFoundError as exc:
+            raise KeyError(session_id) from exc
+        except (OSError, ValueError) as exc:
+            raise SessionHistoryError(session_id) from exc
+
+    def list_sessions(self) -> list[str]:
+        saved = []
+        if not self._root.is_dir():
+            return list(self._sessions)
+        for key in os.listdir(self._root):
+            if key in self._sessions:
+                continue
+            try:
+                _, modified = self._saved_session(key)
+            except (KeyError, OSError):
+                continue
+            saved.append((modified, key))
+        # The Web client reverses this list to display new sessions first.
+        return [key for _, key in sorted(saved)] + list(self._sessions)
+
+    async def history(self, session_id: str) -> tuple[tuple[Event, ...], bool]:
+        session = self._sessions.get(session_id)
+        if session is None:
+            trace = await asyncio.to_thread(self._load, session_id)
+            session = self._sessions.get(session_id)
+            if session is None:
+                return trace.history, session_id in self._opening
+        return session.trace.history, session.closing or session.trace.run_lock.locked()
+
+    async def _open(self, trace: TraceSession | None = None) -> WebSession:
         config = AgentConfig.from_env()
         async with AsyncExitStack() as stack:
             agent = await stack.enter_async_context(open_search_agent(config))
-            trace = TraceSession.create("runs/web")
-            # Keep the sandbox open after create() returns, until close() is called.
-            self._sessions[trace.session_id] = WebSession(agent, trace, stack.pop_all())
-            return trace.session_id
+            if trace is None:
+                trace = TraceSession.create(self._root)
+            session = WebSession(agent, trace, stack.pop_all())
+            self._sessions[trace.session_id] = session
+            return session
+
+    async def create(self) -> str:
+        session = await self._open()
+        return session.trace.session_id
 
     def get(self, session_id: str) -> WebSession:
         return self._sessions[session_id]
 
-    def list_sessions(self) -> list[str]:
-        return list(self._sessions)
+    async def run(self, session_id: str, message: str) -> RunFinished:
+        if session_id in self._opening:
+            raise SessionBusyError("Session is opening")
+        session = self._sessions.get(session_id)
+        if session is None:
+            # Reserve the ID before awaiting disk I/O or starting the sandbox.
+            self._opening.add(session_id)
+            try:
+                trace = await asyncio.to_thread(self._load, session_id)
+                session = await self._open(trace)
+            finally:
+                self._opening.remove(session_id)
+        return await session.run(message)
 
-    async def close(self, session_id: str) -> None:
-        session = self._sessions.pop(session_id)
-        session.closing = True
-        # Agent.run holds this lock while using the sandbox.
+    async def close(self, session_id: str, *, wait: bool = False) -> None:
+        if session_id in self._opening:
+            raise SessionBusyError("Session is opening")
+        session = self._sessions.get(session_id)
+        if session is None:
+            self._saved_session(session_id)
+            return
+        if not wait and session.trace.run_lock.locked():
+            raise SessionBusyError("Session is closing or busy")
         async with session.trace.run_lock:
-            await session.resources.aclose()
+            if session.closing:
+                return
+            session.closing = True
+            try:
+                await session.resources.aclose()
+            finally:
+                del self._sessions[session_id]
 
     async def close_all(self) -> None:
         async with asyncio.TaskGroup() as group:
-            for session_id in self.list_sessions():
-                group.create_task(self.close(session_id))
+            for session_id in list(self._sessions):
+                group.create_task(self.close(session_id, wait=True))

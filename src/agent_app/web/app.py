@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agent_app.web.sessions import SessionBusyError, SessionManager
+from agent_app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
 from agent_core.models import RunFinished, UserMessage
 
 STATIC_DIR = Path(__file__).with_name("static")
@@ -35,9 +35,16 @@ class Message(BaseModel):
     content: str = Field(min_length=1)
 
 
-async def open_session(manager: SessionManager) -> str:
+@contextmanager
+def session_errors():
     try:
-        return await manager.create()
+        yield
+    except KeyError as exc:
+        raise HTTPException(404, "会话不存在或已关闭") from exc
+    except SessionHistoryError as exc:
+        raise HTTPException(500, "无法读取会话记录，请检查 events.jsonl") from exc
+    except SessionBusyError as exc:
+        raise HTTPException(409, "会话正在打开、执行任务或关闭中") from exc
     except ModuleNotFoundError as exc:
         raise HTTPException(503, "请使用 --extra web --extra search 启动服务") from exc
     except ValueError as exc:
@@ -46,7 +53,8 @@ async def open_session(manager: SessionManager) -> str:
 
 @app.post("/sessions", status_code=201)
 async def create_session(request: Request):
-    session_id = await open_session(request.app.state.manager)
+    with session_errors():
+        session_id = await request.app.state.manager.create()
     return {"session_id": session_id}
 
 
@@ -58,21 +66,25 @@ async def list_sessions(request: Request, details: bool = False):
         return ids
     summaries = []
     for session_id in ids:
-        history = manager.get(session_id).trace.history
-        title = next((e.content[:32] for e in history if isinstance(e, UserMessage) and e.source == "user"), "")
+        try:
+            history, _ = await manager.history(session_id)
+        except KeyError:
+            continue
+        except SessionHistoryError:
+            title = "会话记录无法读取"
+        else:
+            title = next((e.content[:32] for e in history if isinstance(e, UserMessage) and e.source == "user"), "")
         summaries.append({"session_id": session_id, "title": title})
     return summaries
 
 
 @app.get("/sessions/{session_id}")
 async def session_history(session_id: str, request: Request):
-    try:
-        trace = request.app.state.manager.get(session_id).trace
-    except KeyError as exc:
-        raise HTTPException(404, "会话不存在或已关闭") from exc
+    with session_errors():
+        history, busy = await request.app.state.manager.history(session_id)
 
     messages = []
-    for event in trace.history:
+    for event in history:
         if isinstance(event, UserMessage) and event.source == "user":
             messages.append({"role": "user", "content": event.content})
         elif isinstance(event, RunFinished):
@@ -80,20 +92,13 @@ async def session_history(session_id: str, request: Request):
             if event.status != "completed":
                 text = f"任务未完成（{event.status}），请查看 runs/web 中的记录。"
             messages.append({"role": "assistant", "content": text})
-    return {"messages": messages, "busy": trace.run_lock.locked()}
+    return {"messages": messages, "busy": busy}
 
 
 @app.post("/sessions/{session_id}/chat")
 async def session_chat(session_id: str, message: Message, request: Request):
-    try:
-        session = request.app.state.manager.get(session_id)
-    except KeyError as exc:
-        raise HTTPException(404, "会话不存在或已关闭") from exc
-
-    try:
-        result = await session.run(message.content)
-    except SessionBusyError as exc:
-        raise HTTPException(409, "会话正在执行任务或关闭中") from exc
+    with session_errors():
+        result = await request.app.state.manager.run(session_id, message.content)
 
     if result.status != "completed":
         raise HTTPException(502, f"Agent 未完成任务（{result.status}），请查看 runs/web 中的记录")
@@ -102,7 +107,5 @@ async def session_chat(session_id: str, message: Message, request: Request):
 
 @app.delete("/sessions/{session_id}", status_code=204)
 async def close_session(session_id: str, request: Request):
-    try:
+    with session_errors():
         await request.app.state.manager.close(session_id)
-    except KeyError as exc:
-        raise HTTPException(404, "会话不存在或已关闭") from exc

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 import pytest
@@ -17,7 +18,7 @@ def closed_agents(monkeypatch, tmp_path):
     @asynccontextmanager
     async def fake_search(config):
         model = FakeLLM([LLMResponse(content="first"), LLMResponse(content="second")])
-        agent = Agent(Executor([]), model)
+        agent = Agent(Executor([]), model, resume_notice="reset")
         try:
             yield agent
         finally:
@@ -49,45 +50,103 @@ async def test_independent_conversations_and_cleanup(closed_agents):
     assert (await second.run("other")).final_answer == "first"
     await manager.close_all()
     assert closed_agents == [first.agent, second.agent]
-    assert manager.list_sessions() == []
+    assert set(manager.list_sessions()) == {a, b}
 
 
-async def test_session_routes(closed_agents):
+@asynccontextmanager
+async def web_client():
     pytest.importorskip("fastapi")
     httpx = pytest.importorskip("httpx")
     from agent_app.web.app import app
 
-    body = {"content": "hello"}
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            assert (await client.get("/sessions")).json() == []
-            a, b = [(await client.post("/sessions")).json()["session_id"] for _ in range(2)]
-            agents = [app.state.manager.get(key).agent for key in (a, b)]
-            assert (await client.get("/sessions")).json() == [a, b]
-            url = f"/sessions/{a}/chat"
-            assert (await client.post(url, json=body)).json()["message"] == "first"
-            assert (await client.post(url, json=body)).json()["message"] == "second"
-            app.state.manager.get(b).trace.append(UserMessage(run_id="pending", source="app", content="reset"))
-            assert (await client.get("/sessions?details=true")).json() == [
-                {"session_id": a, "title": "hello"}, {"session_id": b, "title": ""}
-            ]
-            assert (await client.get(f"/sessions/{a}")).json() == {
-                "busy": False,
-                "messages": [
-                    {"role": "user", "content": "hello"},
-                    {"role": "assistant", "content": "first"},
-                    {"role": "user", "content": "hello"},
-                    {"role": "assistant", "content": "second"},
-                ],
-            }
-            assert (await client.get(f"/sessions/{b}")).json()["messages"] == []
-            async with app.state.manager.get(a).trace.run_lock:
-                assert (await client.get(f"/sessions/{a}")).json()["busy"]
-                assert (await client.post(url, json=body)).status_code == 409
-            assert (await client.delete(f"/sessions/{a}")).status_code == 204
-            assert (await client.get(f"/sessions/{a}")).status_code == 404
-            assert (await client.post(url, json=body)).status_code == 404
-            assert (await client.delete(f"/sessions/{a}")).status_code == 404
-            assert (await client.post(f"/sessions/{b}/chat", json=body)).json()["message"] == "first"
-    assert closed_agents == agents
+            yield client, app.state.manager
+
+
+async def test_session_routes(closed_agents):
+    async with web_client() as (client, manager):
+        assert (await client.get("/sessions")).json() == []
+        key = (await client.post("/sessions")).json()["session_id"]
+        url = f"/sessions/{key}"
+        assert (await client.get(url)).json()["messages"] == []
+        body = {"content": "hello"}
+        async with manager.get(key).trace.run_lock:
+            assert (await client.get(url)).json()["busy"]
+            assert (await client.post(f"{url}/chat", json=body)).status_code == 409
+        assert (await client.post(f"{url}/chat", json=body)).json()["message"] == "first"
+        assert (await client.delete(url)).status_code == 204
+        assert (await client.get(url)).status_code == 200
+        assert (await client.get("/sessions/missing")).status_code == 404
+        assert (await client.post("/sessions/missing/chat", json=body)).status_code == 404
+
+
+async def test_resume_after_restart(closed_agents):
+    async with web_client() as (_, manager):
+        key = await manager.create()
+        await manager.run(key, "hello")
+
+    async with web_client() as (client, manager):
+        url = f"/sessions/{key}"
+        assert (await client.get("/sessions?details=true")).json() == [{"session_id": key, "title": "hello"}]
+        before = (await client.get(url)).json()["messages"]
+        assert before == [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "first"}]
+        with pytest.raises(KeyError):
+            manager.get(key)
+
+        await client.post(f"{url}/chat", json={"content": "continue"})
+        assert [e.content for e in manager.get(key).trace.history if isinstance(e, UserMessage)] == [
+            "hello", "reset", "continue",
+        ]
+        assert (await client.get(url)).json()["messages"] == before + [
+            {"role": "user", "content": "continue"}, {"role": "assistant", "content": "first"},
+        ]
+        assert (await client.post(f"{url}/chat", json={"content": "again"})).json()["message"] == "second"
+    assert len(closed_agents) == 2
+
+
+async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    await manager.run(key, "first")
+    await manager.close(key)
+    entered, release = asyncio.Event(), asyncio.Event()
+    open_search = sessions.open_search_agent
+
+    @asynccontextmanager
+    async def slow_open(config):
+        entered.set()
+        await asyncio.wait_for(release.wait(), timeout=3)
+        async with open_search(config) as agent:
+            yield agent
+
+    monkeypatch.setattr(sessions, "open_search_agent", slow_open)
+    first = asyncio.create_task(manager.run(key, "resume"))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    with pytest.raises(sessions.SessionBusyError):
+        await manager.run(key, "duplicate")
+    release.set()
+    await first
+    await manager.close_all()
+    assert len(closed_agents) == 2
+
+
+async def test_unreadable_history_does_not_block_other_sessions(tmp_path, closed_agents):
+    root = tmp_path / "runs/web"
+    bad = root / ("a" * 32)
+    bad.mkdir(parents=True)
+    log = bad / "events.jsonl"
+    log.write_bytes(b"broken")
+    link = root / ("b" * 32)
+    link.symlink_to(bad, target_is_directory=True)
+    async with web_client() as (client, manager):
+        good = await manager.create()
+        summaries = (await client.get("/sessions?details=true")).json()
+        assert {s["session_id"] for s in summaries} == {good, bad.name}
+        assert (await client.get(f"/sessions/{link.name}")).status_code == 404
+        assert (await client.get(f"/sessions/{bad.name}")).status_code == 500
+        response = await client.post(f"/sessions/{bad.name}/chat", json={"content": "continue"})
+        assert response.status_code == 500
+    assert log.read_bytes() == b"broken"
+    assert len(closed_agents) == 1
