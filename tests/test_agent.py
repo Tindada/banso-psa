@@ -16,7 +16,7 @@ from .fakes import FakeProvider, FakeLLM
 @pytest.mark.parametrize("content", ["OK", "", None])
 async def test_tool_free_reply_finishes_and_preserves_original_content(tmp_path, content):
     llm = FakeLLM([LLMResponse(content=content)])
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await Agent(Executor([]), llm, max_steps=1).run("Reply", session)
     assert result.status == "completed" and result.final_answer == (content or "")
     (record,) = (event for event in session.history if isinstance(event, StepRecord))
@@ -28,7 +28,7 @@ async def test_failed_run_records_error(tmp_path: Path) -> None:
     llm = FakeLLM(responses=[RuntimeError("API key invalid")])
 
     agent = Agent(executor=Executor([]), llm=llm, max_steps=5)
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await agent.run("Test failure handling", session)
 
     assert result.status == "failed"
@@ -56,7 +56,7 @@ async def test_on_step_error_isolation(tmp_path, capsys):
         max_steps=5,
         on_step=broken_callback,
     )
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await agent.run("Test callback isolation", session)
     assert "UI print failed" in capsys.readouterr().err
     assert result.status == "completed"
@@ -89,7 +89,7 @@ async def test_agent_recovers_from_invalid_tool_json(tmp_path: Path) -> None:
     bad = ToolCall(id="bad", name="echo", parse_error="Malformed JSON arguments: bad json")
     llm = FakeLLM([LLMResponse(tool_calls=[bad]), LLMResponse(content="OK")])
     agent = Agent(Executor([]), llm, max_steps=2)
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await agent.run("Test tool parse error recovery", session)
     assert result.status == "completed"
     tool_msgs = [m for m in llm.seen_messages[1] if m["role"] == "tool"]
@@ -104,7 +104,7 @@ async def test_partial_results_persist_on_disconnect(tmp_path: Path) -> None:
         ToolCall(id="b", name="echo", arguments={"text": "bye"}),
     ]
     agent = Agent(Executor([provider]), FakeLLM([LLMResponse(tool_calls=calls)]))
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await agent.run("Echo text", session)
     assert result.status == "failed"
     record = read_events(session.path)[2]
@@ -115,7 +115,7 @@ async def test_partial_results_persist_on_disconnect(tmp_path: Path) -> None:
 
 
 async def test_callback_receives_committed_record(tmp_path: Path) -> None:
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     seen = []
 
     def observe(step: StepRecord) -> None:
@@ -132,7 +132,7 @@ async def test_echo_round_trip_replays_tool_result(tmp_path):
         LLMResponse(tool_calls=[ToolCall(id="a", name="echo", arguments={"text": "hello"})]),
         LLMResponse(content="OK"),
     ])
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = await Agent(Executor([FakeProvider()]), llm).run("Repeat hello", session)
     assert result.status == "completed"
     messages = llm.seen_messages[1]
@@ -156,7 +156,7 @@ async def test_continue_after_max_steps(tmp_path):
     provider = FakeProvider()
     steps = []
     agent = Agent(Executor([provider]), llm, max_steps=2, on_step=steps.append)
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
 
     first = await agent.run("start", session)
     limited = await agent.run("collect", session)

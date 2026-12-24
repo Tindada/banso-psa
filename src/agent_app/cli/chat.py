@@ -2,8 +2,9 @@ import argparse
 import asyncio
 import sys
 
-from agent_app.presets import open_browser_session, open_search_session
+from agent_app.presets import open_browser_agent, open_search_agent
 from agent_core.config import AgentConfig
+from agent_core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, run_cli
 
@@ -36,13 +37,12 @@ async def _run_cli(args: argparse.Namespace) -> int:
     try:
         config = AgentConfig.from_env(model=args.model)
         if args.mode == "browser":
-            context = open_browser_session(
-                config, args.max_steps, runs_dir=CLI_RUNS_DIR, url=args.url, headless=args.headless,
-            )
+            context = open_browser_agent(config, args.max_steps, url=args.url, headless=args.headless)
         else:
-            context = open_search_session(config, args.max_steps, runs_dir=CLI_RUNS_DIR)
+            context = open_search_agent(config, args.max_steps)
 
-        async with context as (agent, session):
+        async with context as agent:
+            session = TraceSession.create(CLI_RUNS_DIR)
             print(f"Trace: {session.session_dir}  ·  /exit to quit", file=sys.stderr)
             while True:
                 try:

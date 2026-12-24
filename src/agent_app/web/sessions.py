@@ -4,7 +4,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 
-from agent_app.presets import open_search_session
+from agent_app.presets import open_search_agent
 from agent_core.agent import Agent
 from agent_core.config import AgentConfig
 from agent_core.models import RunFinished
@@ -35,9 +35,8 @@ class SessionManager:
     async def create(self) -> str:
         config = AgentConfig.from_env()
         async with AsyncExitStack() as stack:
-            agent, trace = await stack.enter_async_context(
-                open_search_session(config, runs_dir="runs/web")
-            )
+            agent = await stack.enter_async_context(open_search_agent(config))
+            trace = TraceSession.create("runs/web")
             # Keep the sandbox open after create() returns, until close() is called.
             self._sessions[trace.session_id] = WebSession(agent, trace, stack.pop_all())
             return trace.session_id

@@ -34,12 +34,14 @@ Run `uv sync --extra search`, then reuse the same agent and session for each tur
 ```python
 import asyncio
 
-from agent_app.presets import open_search_session
+from agent_app.presets import open_search_agent
 from agent_core.config import AgentConfig
+from agent_core.trace import TraceSession
 
 
 async def main():
-    async with open_search_session(AgentConfig.from_env()) as (agent, session):
+    async with open_search_agent(AgentConfig.from_env()) as agent:
+        session = TraceSession.create()
         first = await agent.run("Store [3, 5, 7] in a Python variable named data.", session)
         if first.status == "completed":
             result = await agent.run("Compute the mean of data.", session)
@@ -49,7 +51,7 @@ async def main():
 asyncio.run(main())
 ```
 
-For browser tasks, use `open_browser_session(config, url=..., headless=True)` from [the same module](src/agent_app/presets.py). Open a new session for each independent conversation.
+For browser tasks, use `open_browser_agent(config, url=..., headless=True)` from [the same module](src/agent_app/presets.py). Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
 
 ## Reference
 

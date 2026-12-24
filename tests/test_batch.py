@@ -6,7 +6,6 @@ import pytest
 
 from agent_core.config import AgentConfig
 from agent_core.models import RunFinished, StepRecord, UsageStats
-from agent_core.trace import TraceSession
 from evaluation import batch
 
 
@@ -38,10 +37,10 @@ async def test_batch_resume_and_judge_format(tmp_path, monkeypatch, interrupt):
             )
 
     @asynccontextmanager
-    async def search(config, max_steps, *, runs_dir):
-        yield FakeAgent(), TraceSession(runs_dir)
+    async def search(config, max_steps):
+        yield FakeAgent()
 
-    monkeypatch.setattr(batch, "open_search_session", search)
+    monkeypatch.setattr(batch, "open_search_agent", search)
     with pytest.raises(interrupt):
         await batch.batch(cases, output, config, 5)
     assert [r["id"] for r in batch.read_rows((output / "results.jsonl").read_bytes())] == [3]

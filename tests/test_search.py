@@ -7,11 +7,12 @@ import pytest
 pytest.importorskip("pydantic_monty")
 
 from agent_app import presets
-from agent_core.config import AgentConfig
 from agent_app.cli import search
+from agent_core.config import AgentConfig
 from agent_core.models import LLMResponse, ToolCall
 from agent_core.plugins.code.runtime import MontyRuntime
 from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
+from agent_core.trace import TraceSession
 
 from .fakes import FakeLLM
 
@@ -103,7 +104,8 @@ async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatc
         LLMResponse(content="42"),
     ])
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
-    async with presets.open_search_session(AgentConfig("fake"), runs_dir=tmp_path) as (agent, session):
+    async with presets.open_search_agent(AgentConfig("fake")) as agent:
+        session = TraceSession.create(tmp_path)
         assert (await agent.run("store", session)).status == "completed"
         assert (await agent.run("increment", session)).final_answer == "42"
         assert llm.seen_messages[-1][-1]["content"].strip() == "42"

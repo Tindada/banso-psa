@@ -1,8 +1,9 @@
 import argparse
 import sys
 
+from agent_app.presets import open_browser_agent
 from agent_core.config import AgentConfig
-from agent_app.presets import open_browser_session
+from agent_core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli
 
@@ -16,10 +17,10 @@ async def _run_cli(args: argparse.Namespace) -> int:
 
     print(f"Starting browser ({'headless' if args.headless else 'headed'})...", flush=True)
     try:
-        async with open_browser_session(
-            cfg, args.max_steps, url=args.url, headless=args.headless,
-            runs_dir=CLI_RUNS_DIR, on_step=print_step,
-        ) as (agent, session):
+        async with open_browser_agent(
+            cfg, args.max_steps, url=args.url, headless=args.headless, on_step=print_step,
+        ) as agent:
+            session = TraceSession.create(CLI_RUNS_DIR)
             result = await agent.run(args.task, session)
     except ModuleNotFoundError as exc:
         if exc.name != "mcp":

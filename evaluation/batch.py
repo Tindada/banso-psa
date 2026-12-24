@@ -5,10 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 
-from agent_app.presets import open_search_session
+from agent_app.presets import open_search_agent
 from agent_app.stats import run_stats
 from agent_core.agent import DEFAULT_MAX_STEPS
 from agent_core.config import AgentConfig
+from agent_core.trace import TraceSession
 
 
 def read_rows(data: bytes) -> list[dict]:
@@ -63,7 +64,8 @@ async def batch(
 
     for case in cases[len(rows):]:
         print(f"[{len(rows) + 1}/{len(cases)}] Case {case['id']}", flush=True)
-        async with open_search_session(config, max_steps, runs_dir=output / "traces") as (agent, session):
+        async with open_search_agent(config, max_steps) as agent:
+            session = TraceSession.create(output / "traces")
             result = await agent.run(case["question"], session)
 
         status: str = result.status

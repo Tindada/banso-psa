@@ -253,7 +253,7 @@ async def test_explicit_observation_history_after_navigation_failure(tmp_path, m
     ])
     seen = []
     agent = Agent(Executor([browser]), llm, on_step=seen.append)
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     summary = await agent.run("Compare pages", session)
     assert summary.status == "completed"
     assert calls == ["browser_navigate", "browser_snapshot", "browser_tabs", "browser_snapshot"]
@@ -346,9 +346,8 @@ async def test_browser_session_keeps_connection_and_initial_url(tmp_path, monkey
     monkeypatch.setattr(PlaywrightMCPBackend, "__aexit__", exit_browser)
     llm = FakeLLM([LLMResponse(content="one"), LLMResponse(content="two")])
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
-    async with presets.open_browser_session(
-        AgentConfig("fake"), url="https://test.local", runs_dir=tmp_path
-    ) as (agent, session):
+    async with presets.open_browser_agent(AgentConfig("fake"), url="https://test.local") as agent:
+        session = TraceSession.create(tmp_path)
         await agent.run("open", session)
         await agent.run("continue", session)
         assert len(opened) == 1 and not closed

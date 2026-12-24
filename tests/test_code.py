@@ -42,7 +42,7 @@ async def test_agent_reuses_pages_but_replays_only_stdout(tmp_path):
     async with MontyRuntime.open({"fetch": fetch}) as runtime:
         executor = Executor([CodeToolProvider(runtime)])
         assert [t["function"]["name"] for t in executor.tools()] == ["exec"]
-        session = TraceSession(tmp_path)
+        session = TraceSession.create(tmp_path)
         summary = await Agent(executor, llm).run("task", session)
     assert summary.status == "completed"
     messages = [m for m in llm.seen_messages[-1] if m["role"] == "tool"]
@@ -187,6 +187,6 @@ async def test_session_loss_stops_run(tmp_path):
     session.feed_run.side_effect = ConnectionError("worker lost")
     provider = CodeToolProvider(MontyRuntime(session, {}))
     llm = FakeLLM([LLMResponse(tool_calls=[call("1"), call("2", "2")])])
-    summary = await Agent(Executor([provider]), llm).run("task", TraceSession(tmp_path))
+    summary = await Agent(Executor([provider]), llm).run("task", TraceSession.create(tmp_path))
     assert summary.status == "failed" and "worker lost" in summary.error
     session.feed_run.assert_awaited_once()

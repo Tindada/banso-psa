@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from agent_core.models import Event, LLMResponse, StepRecord, ToolResult, utc_timestamp
+from agent_core.models import Event, LLMResponse, RunFinished, StepRecord, ToolResult, utc_timestamp
 
 _EVENT = TypeAdapter(Event)
 
@@ -17,21 +17,39 @@ class TraceWriteError(RuntimeError):
 
 
 def read_events(path: str | Path) -> tuple[Event, ...]:
+    events = []
     with Path(path).open("rb") as stream:
-        return tuple(_EVENT.validate_json(line) for line in stream)
+        for line in stream:
+            events.append(_EVENT.validate_json(line))
+            if not line.endswith(b"\n"):
+                raise ValueError(f"Missing trailing newline in {path}")
+    return tuple(events)
 
 
 class TraceSession:
     """Own one ordered event log and serialize complete runs within it."""
 
-    def __init__(self, base_dir: str | Path = "runs") -> None:
-        self.session_id = uuid.uuid4().hex
-        self.session_dir = Path(base_dir) / self.session_id
-        self.session_dir.mkdir(parents=True)
+    def __init__(self, session_dir: Path, events: list[Event]) -> None:
+        self.session_dir = session_dir
+        self.session_id = session_dir.name
         self.path = self.session_dir / "events.jsonl"
         self.run_lock = asyncio.Lock()
-        self._events: list[Event] = []
+        self._events = events
         self._broken = False
+
+    @classmethod
+    def create(cls, base_dir: str | Path = "runs") -> TraceSession:
+        session_dir = Path(base_dir) / uuid.uuid4().hex
+        session_dir.mkdir(parents=True)
+        return cls(session_dir, [])
+
+    @classmethod
+    def load(cls, session_dir: str | Path) -> TraceSession:
+        """Resume a log with no other active writer. Leave incomplete runs on disk."""
+        directory = Path(session_dir).absolute()
+        events = read_events(directory / "events.jsonl")
+        finished = {event.run_id for event in events if isinstance(event, RunFinished)}
+        return cls(directory, [event for event in events if event.run_id in finished])
 
     @property
     def history(self) -> tuple[Event, ...]:

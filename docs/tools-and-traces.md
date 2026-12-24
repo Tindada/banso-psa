@@ -47,3 +47,17 @@ The CLI writes to `runs/cli/<session_id>/events.jsonl`. The Python API defaults 
 Each step takes a deep snapshot at commit time. `session.history` returns a tuple of shared, frozen events. `on_step` receives the same committed record as `session.history`. Callbacks and custom context builders must treat nested `arguments` and `meta` dictionaries as read-only.
 
 Use `read_events(session.path)` from `agent_core.trace` for offline analysis. Use the same context builder configuration to rebuild model messages. For per-run totals, pass the events and the corresponding `RunFinished` to [`run_stats`](../src/agent_app/stats.py). A run missing its terminal event is incomplete. Reading a trace never re-executes tools or restores live browser pages or Python variables. Treat logs as sensitive data because they include prompts and tool output.
+
+### Resuming a trace
+
+Use `TraceSession.create(base_dir)` for a new conversation. To continue an existing search conversation, pass its directory to `TraceSession.load()` after the previous writer has closed.
+
+```python
+session = TraceSession.load(session_dir)
+async with open_search_agent(config) as agent:
+    result = await agent.run("Continue the analysis.", session)
+```
+
+The agent starts a fresh Python sandbox. Recreate any variables or files you need from the earlier conversation.
+
+Loading keeps runs with a `run_finished` event, including interrupted runs. It skips unfinished runs and leaves their records on disk. New events append to the same `events.jsonl`. A missing file, invalid event or missing final newline raises an error.

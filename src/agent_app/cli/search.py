@@ -1,8 +1,9 @@
 import argparse
 import sys
 
+from agent_app.presets import open_search_agent
 from agent_core.config import AgentConfig
-from agent_app.presets import open_search_session
+from agent_core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli
 
@@ -10,7 +11,8 @@ from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
         cfg = AgentConfig.from_env(model=args.model)
-        async with open_search_session(cfg, args.max_steps, runs_dir=CLI_RUNS_DIR, on_step=print_step) as (agent, session):
+        async with open_search_agent(cfg, args.max_steps, on_step=print_step) as agent:
+            session = TraceSession.create(CLI_RUNS_DIR)
             result = await agent.run(args.task, session)
     except ModuleNotFoundError as exc:
         if exc.name not in {"pydantic_monty", "httpx", "aiohttp", "openpyxl", "defusedxml", "pypdf"}:

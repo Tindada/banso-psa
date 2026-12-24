@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +12,7 @@ from agent_core.trace import TraceSession
     ("completed", 0), ("failed", 1), ("max_steps", 1),
 ])
 def test_cli_exit_status(status, code, capsys, tmp_path):
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     result = RunFinished(run_id="test", status=status, duration_s=1)
     assert print_result(result, session) == code
     output = capsys.readouterr().out
@@ -19,7 +20,7 @@ def test_cli_exit_status(status, code, capsys, tmp_path):
 
 
 def test_cli_prints_current_run_usage_and_delivered_answer(tmp_path, capsys):
-    session = TraceSession(tmp_path)
+    session = TraceSession.create(tmp_path)
     session.append(StepRecord(run_id="old", step=1, usage=UsageStats(prompt_tokens=100)))
     session.append(StepRecord(run_id="a", step=1, usage=UsageStats(prompt_tokens=5, cached_tokens=3, cost_usd=0.125)))
     session.append(StepRecord(run_id="a", step=2, assistant_content="original", usage=UsageStats(completion_tokens=3)))
@@ -55,15 +56,14 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
         LLMResponse(tool_calls=[ToolCall(id="1", name="echo", arguments={})]),
         LLMResponse(content="done"),
     ])
-    session = TraceSession(tmp_path)
 
     @asynccontextmanager
-    async def open_session(config, max_steps, *, runs_dir, **kwargs):
-        assert runs_dir == "runs/cli"
+    async def open_agent(config, max_steps, **kwargs):
         assert kwargs == ({"url": "https://example.org", "headless": True} if mode == "browser" else {})
-        yield Agent(Executor([FakeProvider()]), llm, max_steps=max_steps), session
+        yield Agent(Executor([FakeProvider()]), llm, max_steps=max_steps)
 
-    monkeypatch.setattr(chat, f"open_{mode}_session", open_session)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(chat, f"open_{mode}_agent", open_agent)
     args = ["agent-chat", "--model", "fake", "--max-steps", "1"]
     if mode == "browser":
         args.extend(["browser", "--url", "https://example.org", "--headless"])
@@ -74,5 +74,6 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
     assert exc.value.code == 0
     output = capsys.readouterr()
     assert output.out == "done\n"
-    assert "max_steps" in output.err and output.err.count(str(session.session_dir)) == 1
-    assert [e.content for e in read_events(session.path) if isinstance(e, UserMessage)] == ["first", "continue"]
+    log, = Path("runs/cli").glob("*/events.jsonl")
+    assert "max_steps" in output.err and output.err.count(str(log.parent)) == 1
+    assert [e.content for e in read_events(log) if isinstance(e, UserMessage)] == ["first", "continue"]
