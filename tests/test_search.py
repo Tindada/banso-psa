@@ -9,7 +9,7 @@ pytest.importorskip("pydantic_monty")
 from agent_app import presets
 from agent_app.cli import search
 from agent_core.config import AgentConfig
-from agent_core.models import LLMResponse, ToolCall
+from agent_core.models import LLMResponse, ToolCall, UserMessage
 from agent_core.plugins.code.runtime import MontyRuntime
 from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
 from agent_core.trace import TraceSession
@@ -109,3 +109,24 @@ async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatc
         assert (await agent.run("store", session)).status == "completed"
         assert (await agent.run("increment", session)).final_answer == "42"
         assert llm.seen_messages[-1][-1]["content"].strip() == "42"
+
+
+async def test_search_records_one_reset_notice_per_resume(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake")
+    llm = FakeLLM([LLMResponse(content="ok") for _ in range(5)])
+    monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
+    session = TraceSession.create(tmp_path)
+    for tasks in [("one", "two"), ("three", "four"), ("five",)]:
+        async with presets.open_search_agent(AgentConfig("fake")) as agent:
+            for task in tasks:
+                await agent.run(task, session)
+        session = TraceSession.load(session.session_dir)
+
+    messages = [e for e in session.history if isinstance(e, UserMessage)]
+    assert [e.content for e in messages] == [
+        "one", "two", presets.SANDBOX_RESET, "three", "four", presets.SANDBOX_RESET, "five",
+    ]
+    assert [e.run_id for e in messages if e.source == "app"] == [
+        e.run_id for e in messages if e.content in ("three", "five")
+    ]
+    assert [m["content"] for m in llm.seen_messages[-1] if m["role"] == "user"] == [e.content for e in messages]

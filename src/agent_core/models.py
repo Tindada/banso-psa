@@ -49,6 +49,7 @@ class _Event(BaseModel, frozen=True):
 class UserMessage(_Event):
     type: Literal["user"] = "user"
     content: str
+    source: Literal["user", "app"] = "user"
 
 
 class RunStarted(_Event):

@@ -28,6 +28,7 @@ class Agent:
         context_builder: ContextBuilder | None = None,
         max_steps: int = DEFAULT_MAX_STEPS,
         on_step: Callable[[StepRecord], None] | None = None,
+        resume_notice: str | None = None,
     ) -> None:
         if max_steps < 1:
             raise ValueError("max_steps must be >= 1")
@@ -36,11 +37,16 @@ class Agent:
         self.context_builder = context_builder or SimpleContextBuilder()
         self.max_steps = max_steps
         self.on_step = on_step
+        self._resume_notice = resume_notice
 
     async def run(self, task: str, session: TraceSession) -> RunFinished:
         async with session.run_lock:
             run_id = uuid.uuid4().hex
             start = time.perf_counter()
+            if self._resume_notice:
+                if session.history:
+                    session.append(UserMessage(run_id=run_id, content=self._resume_notice, source="app"))
+                self._resume_notice = None
             session.append(UserMessage(run_id=run_id, content=task))
             session.append(RunStarted(run_id=run_id, model=self.llm.model))
 

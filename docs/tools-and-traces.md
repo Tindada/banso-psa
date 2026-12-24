@@ -39,7 +39,7 @@ Implement [`ToolProvider`](../src/agent_core/tools.py) and register the instance
 
 The CLI writes to `runs/cli/<session_id>/events.jsonl`. The Python API defaults to `runs/<session_id>/events.jsonl`. DeepSearchQA writes to `<output>/traces/<session_id>/events.jsonl`. Each run shares one `run_id` across its events, in order.
 
-1. `user` stores the original task.
+1. A `user` event with `source="user"` stores the task. An optional `user` event with `source="app"` immediately before it stores a resume notice. Older events without a source default to `"user"`.
 2. `run_started` records the model.
 3. Each `step` captures a model reply, calls, corresponding results, usage and any fatal error.
 4. `run_finished` records the delivered answer and outcome. A cancellation records an interrupted run and propagates to the caller.
@@ -58,6 +58,6 @@ async with open_search_agent(config) as agent:
     result = await agent.run("Continue the analysis.", session)
 ```
 
-The agent starts a fresh Python sandbox. Recreate any variables or files you need from the earlier conversation.
+Each search agent starts a fresh Python sandbox. If its first task uses a nonempty history, the agent records a reset notice with the same `run_id` as the task. The model receives the notice as a separate user message. Later turns replay it in place. Opening the trace alone writes nothing.
 
 Loading keeps runs with a `run_finished` event, including interrupted runs. It skips unfinished runs and leaves their records on disk. New events append to the same `events.jsonl`. A missing file, invalid event or missing final newline raises an error.

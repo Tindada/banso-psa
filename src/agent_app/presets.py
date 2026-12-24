@@ -12,6 +12,8 @@ from agent_core.llm.client import LLMClient
 from agent_core.models import StepRecord
 from agent_core.plugins.code.prompts import SEARCH_PROMPT
 
+SANDBOX_RESET = "The Python sandbox was reset before this turn. Earlier variables and files are unavailable."
+
 BROWSER_PROMPT = """Navigate to the starting URL only on the first turn, if provided.
 On follow-up requests, observe the current page before interacting.
 Use observe() to inspect the page.
@@ -54,6 +56,7 @@ async def open_search_agent(
                 llm=llm,
                 max_steps=max_steps,
                 on_step=on_step,
+                resume_notice=SANDBOX_RESET,
             )
 
 

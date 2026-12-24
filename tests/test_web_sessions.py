@@ -5,7 +5,7 @@ import pytest
 from agent_app.web import sessions
 from agent_core.agent import Agent
 from agent_core.executor import Executor
-from agent_core.models import LLMResponse
+from agent_core.models import LLMResponse, UserMessage
 from tests.fakes import FakeLLM
 
 
@@ -68,6 +68,7 @@ async def test_session_routes(closed_agents):
             url = f"/sessions/{a}/chat"
             assert (await client.post(url, json=body)).json()["message"] == "first"
             assert (await client.post(url, json=body)).json()["message"] == "second"
+            app.state.manager.get(b).trace.append(UserMessage(run_id="pending", source="app", content="reset"))
             assert (await client.get("/sessions?details=true")).json() == [
                 {"session_id": a, "title": "hello"}, {"session_id": b, "title": ""}
             ]

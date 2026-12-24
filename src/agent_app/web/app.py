@@ -59,7 +59,7 @@ async def list_sessions(request: Request, details: bool = False):
     summaries = []
     for session_id in ids:
         history = manager.get(session_id).trace.history
-        title = next((e.content[:32] for e in history if isinstance(e, UserMessage)), "")
+        title = next((e.content[:32] for e in history if isinstance(e, UserMessage) and e.source == "user"), "")
         summaries.append({"session_id": session_id, "title": title})
     return summaries
 
@@ -73,7 +73,7 @@ async def session_history(session_id: str, request: Request):
 
     messages = []
     for event in trace.history:
-        if isinstance(event, UserMessage):
+        if isinstance(event, UserMessage) and event.source == "user":
             messages.append({"role": "user", "content": event.content})
         elif isinstance(event, RunFinished):
             text = event.final_answer or "Agent 没有返回文字。"
