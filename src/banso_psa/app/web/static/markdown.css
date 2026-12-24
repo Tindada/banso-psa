@@ -53,3 +53,10 @@
   text-align: left;
 }
 .markdown th { background: #e8efeb; }
+
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.5em 0;
+}
+.markdown .katex-display > .katex { min-width: max-content; }

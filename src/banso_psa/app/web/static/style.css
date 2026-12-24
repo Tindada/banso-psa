@@ -3,7 +3,7 @@ body { margin: 0; background: #f7f8f5; color: #192e2b; font: 16px/1.7 system-ui,
 header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 header { padding: 16px 5%; border-bottom: 1px solid #dfe5df; }
 header b { display: flex; align-items: center; gap: 10px; }
-svg { background: #11695b; color: white; border-radius: 10px; padding: 6px; }
+header svg { background: #11695b; color: white; border-radius: 10px; padding: 6px; }
 small { color: #586e68; font-size: 13px; }
 main { width: min(740px, 92%); margin: 32px auto; }
 #intro { text-align: center; margin: 18vh 0 30px; }
