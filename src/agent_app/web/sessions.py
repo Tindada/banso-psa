@@ -1,11 +1,13 @@
 """Manage active Search conversations independently of FastAPI."""
 
 import asyncio
+import logging
 import os
 import re
 import stat
+import time
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_app.presets import open_search_agent
@@ -13,6 +15,8 @@ from agent_core.agent import Agent
 from agent_core.config import AgentConfig
 from agent_core.models import Event, RunFinished
 from agent_core.trace import TraceSession
+
+logger = logging.getLogger(__name__)
 
 
 class SessionBusyError(RuntimeError):
@@ -29,11 +33,15 @@ class WebSession:
     trace: TraceSession
     resources: AsyncExitStack
     closing: bool = False
+    idle_since: float = field(default_factory=time.monotonic)
 
     async def run(self, message: str) -> RunFinished:
         if self.closing or self.trace.run_lock.locked():
             raise SessionBusyError("Session is closing or busy")
-        return await self.agent.run(message, self.trace)
+        try:
+            return await self.agent.run(message, self.trace)
+        finally:
+            self.idle_since = time.monotonic()
 
 
 class SessionManager:
@@ -135,6 +143,19 @@ class SessionManager:
                 await session.resources.aclose()
             finally:
                 del self._sessions[session_id]
+
+    async def close_idle(self, timeout: float) -> None:
+        cutoff = time.monotonic() - timeout
+        for session_id in list(self._sessions):
+            session = self._sessions.get(session_id)
+            if session is None or session.idle_since > cutoff:
+                continue
+            try:
+                await self.close(session_id)
+            except SessionBusyError:
+                continue
+            except Exception:
+                logger.exception("Failed to close idle session %s", session_id)
 
     async def close_all(self) -> None:
         async with asyncio.TaskGroup() as group:

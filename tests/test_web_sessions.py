@@ -53,6 +53,39 @@ async def test_independent_conversations_and_cleanup(closed_agents):
     assert set(manager.list_sessions()) == {a, b}
 
 
+async def test_idle_session_cleanup(closed_agents):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    await manager.run(key, "hello")
+    session = manager.get(key)
+    session.idle_since -= 1800
+    await manager.history(key)
+    await manager.close_idle(1800)
+    assert closed_agents == [session.agent]
+    assert (await manager.history(key))[0] == session.trace.history
+    await manager.run(key, "continue")
+    assert manager.get(key).agent is not session.agent
+    await manager.close_all()
+
+
+async def test_running_session_not_closed(closed_agents, monkeypatch):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    session = manager.get(key)
+
+    async def complete(messages, tools):
+        session.idle_since -= 1800
+        await manager.close_idle(1800)
+        return LLMResponse(content="done")
+
+    monkeypatch.setattr(session.agent.llm, "complete", complete)
+    result = await manager.run(key, "hello")
+    assert result.final_answer == "done"
+    await manager.close_idle(1800)
+    assert not closed_agents
+    await manager.close_all()
+
+
 @asynccontextmanager
 async def web_client():
     pytest.importorskip("fastapi")

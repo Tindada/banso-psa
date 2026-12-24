@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -10,16 +11,32 @@ from agent_app.web.sessions import SessionBusyError, SessionHistoryError, Sessio
 from agent_core.models import RunFinished, UserMessage
 
 STATIC_DIR = Path(__file__).with_name("static")
+IDLE_TIMEOUT = 30 * 60
+CLEANUP_INTERVAL = 60
+
+
+async def cleanup_loop(manager: SessionManager, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=CLEANUP_INTERVAL)
+        except TimeoutError:
+            await manager.close_idle(IDLE_TIMEOUT)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     manager = SessionManager()
     app.state.manager = manager
+    stop = asyncio.Event()
+    cleanup = asyncio.create_task(cleanup_loop(manager, stop))
     try:
         yield
     finally:
-        await manager.close_all()
+        stop.set()
+        try:
+            await cleanup
+        finally:
+            await manager.close_all()
 
 
 app = FastAPI(lifespan=lifespan)
