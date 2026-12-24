@@ -1,3 +1,5 @@
+import { renderMarkdown } from "./markdown.js";
+
 const form = document.querySelector("form");
 const input = document.querySelector("textarea");
 const send = form.querySelector("button");
@@ -52,10 +54,11 @@ function controls({ busy = false, interruptible = false } = {}) {
   deleteButton.disabled = !activeId || loading || stoppingNow || busy;
 }
 
-function addMessage(author, text) {
+function addMessage(role, text) {
   const item = document.createElement("article");
-  item.dataset.author = author;
-  item.textContent = text;
+  item.dataset.author = role === "user" ? "你" : "Banso";
+  if (role === "assistant") renderMarkdown(item, text);
+  else item.textContent = text;
   messages.append(item);
 }
 
@@ -78,10 +81,10 @@ async function selectSession(id) {
     if (version !== revision) return;
     intro.hidden = data.messages.length > 0 || data.busy;
     for (const message of data.messages) {
-      addMessage(message.role === "user" ? "你" : "Banso", message.content);
+      addMessage(message.role, message.content);
     }
     const busy = data.busy || pending.has(id);
-    if (busy) addMessage("Banso", "正在处理…");
+    if (busy) addMessage("status", "正在处理…");
     messages.scrollTop = messages.scrollHeight;
     controls({ busy, interruptible: data.interruptible });
     if (busy && (!pending.has(id) || !data.interruptible)) {
@@ -174,8 +177,8 @@ form.addEventListener("submit", async event => {
   input.value = "";
   notice.textContent = "";
   intro.hidden = true;
-  addMessage("你", content);
-  addMessage("Banso", "正在处理…");
+  addMessage("user", content);
+  addMessage("status", "正在处理…");
   messages.scrollTop = messages.scrollHeight;
   controls({ busy: true, interruptible: true });
   renderSidebar();
