@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -50,6 +52,31 @@ class TraceSession:
         events = read_events(directory / "events.jsonl")
         finished = {event.run_id for event in events if isinstance(event, RunFinished)}
         return cls(directory, [event for event in events if event.run_id in finished])
+
+    @staticmethod
+    def read_metadata(session_dir: str | Path) -> dict[str, object]:
+        path = Path(session_dir) / "metadata.json"
+        if path.is_symlink():
+            raise ValueError(f"Unexpected metadata symlink: {path}")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected a JSON object in {path}")
+        return data
+
+    def update_metadata(self, **fields: object) -> None:
+        """Merge fields and atomically replace the file under the single-writer model."""
+        data = self.read_metadata(self.session_dir)
+        data.update(fields)
+        path = self.session_dir / "metadata.json"
+        tmp = path.with_name(f".metadata-{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @property
     def history(self) -> tuple[Event, ...]:

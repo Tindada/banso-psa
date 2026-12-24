@@ -11,6 +11,18 @@ from agent_core.trace import TraceWriteError, read_events
 from .fakes import FakeLLM, FakeProvider
 
 
+def test_metadata(tmp_path):
+    trace = TraceSession.create(tmp_path)
+    directory = trace.session_dir
+    assert TraceSession.read_metadata(directory) == {}
+    trace.update_metadata(title="你好")
+    trace.update_metadata(pinned=True)
+    assert TraceSession.read_metadata(directory) == {"title": "你好", "pinned": True}
+    (directory / "metadata.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        TraceSession.read_metadata(directory)
+
+
 async def test_step_latency_in_milliseconds(tmp_path, monkeypatch):
     now = 10.0
     monkeypatch.setattr("agent_core.trace.recorder.time", SimpleNamespace(perf_counter=lambda: now))

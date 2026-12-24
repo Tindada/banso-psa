@@ -178,6 +178,20 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         assert (await manager.get(key).current_task).status == "completed"
 
 
+async def test_title_backfill_without_reloading_history(closed_agents, monkeypatch):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    trace = manager.get(key).trace
+    await manager.run(key, "问" * 40)
+    await manager.run(key, "second")
+    await manager.close(key)
+    assert trace.read_metadata(trace.session_dir)["title"] == "问" * 32
+    (trace.session_dir / "metadata.json").unlink()
+    await manager.title(key)
+    monkeypatch.setattr(manager, "_load", lambda _: pytest.fail("Unexpected history load"))
+    assert await manager.title(key) == "问" * 32
+
+
 async def test_resume_after_restart(closed_agents):
     async with web_client() as (_, manager):
         key = await manager.create()

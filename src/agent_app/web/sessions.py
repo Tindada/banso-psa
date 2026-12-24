@@ -14,10 +14,11 @@ from pathlib import Path
 from agent_app.presets import open_search_agent
 from agent_core.agent import Agent
 from agent_core.config import AgentConfig
-from agent_core.models import Event, RunFinished
+from agent_core.models import Event, RunFinished, UserMessage
 from agent_core.trace import TraceSession
 
 logger = logging.getLogger(__name__)
+TITLE_LENGTH = 32
 
 
 class SessionBusyError(RuntimeError):
@@ -107,14 +108,46 @@ class SessionManager:
         # The Web client reverses this list to display new sessions first.
         return [key for _, key in sorted(saved)] + list(self._sessions)
 
-    async def history(self, session_id: str) -> tuple[tuple[Event, ...], bool]:
+    @staticmethod
+    def _save_title(trace: TraceSession, title: str) -> None:
+        try:
+            trace.update_metadata(title=title)
+        except (OSError, ValueError):
+            logger.exception("Failed to save title for session %s", trace.session_id)
+
+    async def title(self, session_id: str) -> str:
+        session = self._sessions.get(session_id)
+        try:
+            directory = session.trace.session_dir if session else self._saved_session(session_id)[0]
+            metadata = await asyncio.to_thread(TraceSession.read_metadata, directory)
+        except (OSError, ValueError) as exc:
+            raise SessionHistoryError(session_id) from exc
+        title = metadata.get("title")
+        if isinstance(title, str):
+            return title
+
+        # Older sessions have only an event log. Loading it must not open an Agent.
+        trace, busy = await self._trace(session_id)
+        for event in trace.history:
+            if isinstance(event, UserMessage) and event.source == "user":
+                title = event.content[:TITLE_LENGTH]
+                if not busy:
+                    self._save_title(trace, title)
+                return title
+        return ""
+
+    async def _trace(self, session_id: str) -> tuple[TraceSession, bool]:
         session = self._sessions.get(session_id)
         if session is None:
             trace = await asyncio.to_thread(self._load, session_id)
             session = self._sessions.get(session_id)
             if session is None:
-                return trace.history, session_id in self._reserved
-        return session.trace.history, session.closing or session.trace.run_lock.locked()
+                return trace, session_id in self._reserved
+        return session.trace, session.closing or session.trace.run_lock.locked()
+
+    async def history(self, session_id: str) -> tuple[tuple[Event, ...], bool]:
+        trace, busy = await self._trace(session_id)
+        return trace.history, busy
 
     async def _open(self, trace: TraceSession | None = None) -> WebSession:
         config = AgentConfig.from_env()
@@ -162,7 +195,10 @@ class SessionManager:
             with self._reserve(session_id):
                 trace = await asyncio.to_thread(self._load, session_id)
                 session = await self._open(trace)
+        first_run = not session.trace.history
         result = await session.run(message)
+        if first_run:
+            self._save_title(session.trace, message[:TITLE_LENGTH])
         if result.status == "interrupted":
             # Cancellation during Python execution invalidates the sandbox.
             await self.close(session_id)

@@ -84,13 +84,11 @@ async def list_sessions(request: Request, details: bool = False):
     summaries = []
     for session_id in ids:
         try:
-            history, _ = await manager.history(session_id)
+            title = await manager.title(session_id)
         except KeyError:
             continue
         except SessionHistoryError:
             title = "会话记录无法读取"
-        else:
-            title = next((e.content[:32] for e in history if isinstance(e, UserMessage) and e.source == "user"), "")
         summaries.append({"session_id": session_id, "title": title})
     return summaries
 
