@@ -56,7 +56,8 @@ function controls({ busy = false, interruptible = false } = {}) {
 
 function addMessage(role, text) {
   const item = document.createElement("article");
-  item.dataset.author = role === "user" ? "You" : "Banso";
+  item.dataset.role = role;
+  if (role !== "user") item.dataset.author = "Banso";
   if (role === "assistant") renderMarkdown(item, text);
   else item.textContent = text;
   messages.append(item);
