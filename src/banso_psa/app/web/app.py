@@ -57,15 +57,15 @@ def session_errors():
     try:
         yield
     except KeyError as exc:
-        raise HTTPException(404, "会话不存在") from exc
+        raise HTTPException(404, "Chat not found.") from exc
     except SessionHistoryError as exc:
-        raise HTTPException(500, "无法读取会话记录，请检查 events.jsonl") from exc
+        raise HTTPException(500, "Could not read the chat history. Check events.jsonl.") from exc
     except SessionBusyError as exc:
-        raise HTTPException(409, "会话正在使用或清理中，请稍后重试") from exc
+        raise HTTPException(409, "This chat is busy. Please try again shortly.") from exc
     except ModuleNotFoundError as exc:
-        raise HTTPException(503, "请使用 --extra web --extra search 启动服务") from exc
+        raise HTTPException(503, "Start the server with --extra web --extra search.") from exc
     except ValueError as exc:
-        raise HTTPException(503, "请检查 .env 中的模型和搜索配置") from exc
+        raise HTTPException(503, "Check the model and search settings in .env.") from exc
 
 
 @app.post("/sessions", status_code=201)
@@ -88,7 +88,7 @@ async def list_sessions(request: Request, details: bool = False):
         except KeyError:
             continue
         except SessionHistoryError:
-            title = "会话记录无法读取"
+            title = "Chat history unavailable"
         summaries.append({"session_id": session_id, "title": title})
     return summaries
 
@@ -104,11 +104,11 @@ async def session_history(session_id: str, request: Request):
         if isinstance(event, UserMessage) and event.source == "user":
             messages.append({"role": "user", "content": event.content})
         elif isinstance(event, RunFinished):
-            text = event.final_answer or "Agent 没有返回文字。"
+            text = event.final_answer or "The agent returned no text."
             if event.status == "interrupted":
-                text = "已停止"
+                text = "Stopped"
             elif event.status != "completed":
-                text = f"任务未完成（{event.status}），请查看 runs/web 中的记录。"
+                text = f"Task incomplete ({event.status}). Check the logs in runs/web."
             messages.append({"role": "assistant", "content": text})
     return {"messages": messages, "busy": busy, "interruptible": manager.can_interrupt(session_id)}
 
@@ -126,18 +126,18 @@ async def session_chat(session_id: str, message: Message, request: Request):
         result = await asyncio.shield(request.app.state.manager.run(session_id, message.content))
 
     if result.status == "interrupted":
-        return {"status": result.status, "message": "已停止"}
+        return {"status": result.status, "message": "Stopped"}
     if result.status != "completed":
-        raise HTTPException(502, f"Agent 未完成任务（{result.status}），请查看 runs/web 中的记录")
+        raise HTTPException(502, f"Task incomplete ({result.status}). Check the logs in runs/web.")
     return {"status": result.status, "message": result.final_answer}
 
 
 @app.delete("/sessions/{session_id}", status_code=204)
 async def delete_session(session_id: str, request: Request, confirm: bool = False):
     if not confirm:
-        raise HTTPException(400, "请确认永久删除会话")
+        raise HTTPException(400, "Please confirm permanent deletion of this chat.")
     with session_errors():
         try:
             await request.app.state.manager.delete(session_id)
         except OSError as exc:
-            raise HTTPException(500, "删除会话失败，请检查会话目录和文件权限") from exc
+            raise HTTPException(500, "Could not delete the chat. Check the chat directory and file permissions.") from exc

@@ -147,9 +147,9 @@ async def test_interrupt_and_resume(closed_agents, monkeypatch):
         assert (await client.delete(f"{url}?confirm=true")).status_code == 409
         assert (await client.post(f"{url}/chat", json=body)).status_code == 409
         release.set()
-        assert (await chat).json() == {"status": "interrupted", "message": "已停止"}
+        assert (await chat).json() == {"status": "interrupted", "message": "Stopped"}
         assert closed_agents == [session.agent]
-        assert (await client.get(url)).json()["messages"][-1]["content"] == "已停止"
+        assert (await client.get(url)).json()["messages"][-1]["content"] == "Stopped"
         assert not (await client.post(stop)).json()["accepted"]
         await manager.run(key, "continue")
         history = manager.get(key).trace.history

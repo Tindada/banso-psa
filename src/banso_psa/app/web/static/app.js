@@ -23,7 +23,7 @@ async function api(path, options) {
   if (response.status === 204) return;
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : "请求失败，请刷新重试。");
+    throw new Error(typeof data.detail === "string" ? data.detail : "Request failed. Please try again.");
   }
   return data;
 }
@@ -33,7 +33,7 @@ function renderSidebar() {
   for (const session of sessions) {
     const id = session.session_id;
     const button = document.createElement("button");
-    const title = session.title || "新对话 · " + id.slice(0, 5);
+    const title = session.title || "New chat · " + id.slice(0, 5);
     button.textContent = (pending.has(id) ? "◌ " : "") + title;
     button.title = title + " · " + id.slice(0, 8);
     button.setAttribute("aria-current", id === activeId);
@@ -45,9 +45,9 @@ function renderSidebar() {
 function controls({ busy = false, interruptible = false } = {}) {
   const stoppingNow = stopping.has(activeId);
   send.type = interruptible ? "button" : "submit";
-  send.textContent = stoppingNow ? "停止中…" : interruptible ? "停止 ■" : "发送 ↑";
+  send.textContent = stoppingNow ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
   send.onclick = interruptible ? () => interruptSession(activeId) : null;
-  send.title = interruptible ? "停止后会保留对话，并重置 Python 沙箱" : "";
+  send.title = interruptible ? "Stopping keeps your chat history and resets the Python sandbox." : "";
   input.disabled = loading;
   create.disabled = loading;
   send.disabled = loading || stoppingNow || (busy && !interruptible);
@@ -56,7 +56,7 @@ function controls({ busy = false, interruptible = false } = {}) {
 
 function addMessage(role, text) {
   const item = document.createElement("article");
-  item.dataset.author = role === "user" ? "你" : "Banso";
+  item.dataset.author = role === "user" ? "You" : "Banso";
   if (role === "assistant") renderMarkdown(item, text);
   else item.textContent = text;
   messages.append(item);
@@ -84,14 +84,14 @@ async function selectSession(id) {
       addMessage(message.role, message.content);
     }
     const busy = data.busy || pending.has(id);
-    if (busy) addMessage("status", "正在处理…");
+    if (busy) addMessage("status", "Working…");
     messages.scrollTop = messages.scrollHeight;
     controls({ busy, interruptible: data.interruptible });
     if (busy && (!pending.has(id) || !data.interruptible)) {
       setTimeout(() => { if (version === revision) selectSession(id); }, 1500);
     }
   } catch (error) {
-    if (version === revision) notice.textContent = error.message + " 请刷新页面。";
+    if (version === revision) notice.textContent = error.message + " Please refresh the page.";
   }
 }
 
@@ -146,7 +146,7 @@ create.onclick = () => {
 };
 deleteButton.onclick = () => {
   const id = activeId;
-  if (!confirm("确定永久删除当前对话吗？\n所有历史记录将被删除，且无法恢复。")) return;
+  if (!confirm("Permanently delete this chat?\nAll messages in this chat will be deleted. This cannot be undone.")) return;
   updateSessions(async () => {
     await api(`/sessions/${id}?confirm=true`, { method: "DELETE" });
     sessions = sessions.filter(item => item.session_id !== id);
@@ -178,7 +178,7 @@ form.addEventListener("submit", async event => {
   notice.textContent = "";
   intro.hidden = true;
   addMessage("user", content);
-  addMessage("status", "正在处理…");
+  addMessage("status", "Working…");
   messages.scrollTop = messages.scrollHeight;
   controls({ busy: true, interruptible: true });
   renderSidebar();
