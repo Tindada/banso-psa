@@ -59,7 +59,7 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
 
     @asynccontextmanager
     async def open_agent(config, max_steps, **kwargs):
-        assert kwargs == ({"url": "https://example.org", "headless": True} if mode == "browser" else {})
+        assert kwargs == ({"headless": True} if mode == "browser" else {})
         yield Agent(Executor([FakeProvider()]), llm, max_steps=max_steps)
 
     monkeypatch.chdir(tmp_path)
@@ -76,4 +76,5 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
     assert output.out == "done\n"
     log, = Path("runs/cli").glob("*/events.jsonl")
     assert "max_steps" in output.err and output.err.count(str(log.parent)) == 1
-    assert [e.content for e in read_events(log) if isinstance(e, UserMessage)] == ["first", "continue"]
+    first = "first\n\nStarting URL: https://example.org" if mode == "browser" else "first"
+    assert [e.content for e in read_events(log) if isinstance(e, UserMessage)] == [first, "continue"]

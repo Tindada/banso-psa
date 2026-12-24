@@ -26,7 +26,7 @@ To run your own functions in Monty, run `uv sync --extra code` and pass a mappin
 
 ### Browser
 
-The [browser CLI](../src/agent_app/cli/browser.py) starts Playwright MCP with an isolated profile. Cookies and local storage persist across turns until the browser closes. Each session writes snapshots to a separate directory under `.playwright-mcp/`. The model receives `--url` as part of the task, navigates with `goto` and reads the page with `observe`. It uses element references from the latest snapshot to interact with the page. Omit `--headless` to watch the browser.
+The [browser CLI](../src/agent_app/cli/browser.py) starts Playwright MCP with an isolated profile. Cookies and local storage persist across turns until the browser closes. Each session writes snapshots to a separate directory under `.playwright-mcp/`. Both `browser-agent` and `agent-chat browser` append `--url` to the first task, so the trace includes the starting URL. The model navigates with `goto` and reads the page with `observe`. It uses element references from the latest snapshot to interact with the page. Omit `--headless` to watch the browser.
 
 ### Custom tools
 

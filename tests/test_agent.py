@@ -137,7 +137,7 @@ async def test_echo_round_trip_replays_tool_result(tmp_path):
     assert result.status == "completed"
     messages = llm.seen_messages[1]
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "tool"]
-    assert messages[1]["content"] == "Task: Repeat hello"
+    assert messages[1]["content"] == "Repeat hello"
     call = messages[2]["tool_calls"][0]
     assert call["id"] == "a"
     assert json.loads(call["function"]["arguments"]) == {"text": "hello"}
@@ -173,7 +173,7 @@ async def test_continue_after_max_steps(tmp_path):
     # The first request of the third turn includes both completed tool exchanges.
     messages = llm.seen_messages[-2]
     assert [m["content"] for m in messages if m["role"] == "user"] == [
-        "Task: start", "Task: collect", "Task: continue",
+        "start", "collect", "continue",
     ]
     assert messages[2]["content"] == "ready"
     assert [m["tool_calls"][0]["id"] for m in messages if "tool_calls" in m] == ["a", "b"]

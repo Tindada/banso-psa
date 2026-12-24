@@ -10,6 +10,10 @@ from agent_core.trace import TraceSession
 CLI_RUNS_DIR = "runs/cli"
 
 
+def with_starting_url(task: str, url: str | None) -> str:
+    return f"{task}\n\nStarting URL: {url}" if url else task
+
+
 def print_step(step: StepRecord) -> None:
     print(f"\n[Step {step.step}]")
     if step.tool_calls and step.assistant_content:

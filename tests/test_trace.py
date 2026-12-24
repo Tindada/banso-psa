@@ -163,7 +163,7 @@ async def test_load_skips_unfinished_run_and_appends_in_place(tmp_path):
 
     last = await agent.run("three", loaded)
     assert last.run_id != first.run_id
-    assert [m["content"] for m in llm.seen_messages[-1][1:]] == ["Task: one", "A", "Task: three"]
+    assert [m["content"] for m in llm.seen_messages[-1][1:]] == ["one", "A", "three"]
     assert loaded.path.read_bytes().startswith(before)
     assert TraceSession.load(loaded.session_dir).history == loaded.history
 

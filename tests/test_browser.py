@@ -296,13 +296,14 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
     assert calls == ([("browser_navigate", {"url": url})] if navigate else [])
     system, user = llm.seen_messages[0]
     assert "observe()" in system["content"]
-    assert user["content"] == "Task: read" + (f"\n\nStarting URL: {url}" if url else "")
+    task = "read" + (f"\n\nStarting URL: {url}" if url else "")
+    assert user["content"] == task
     if navigate:
         assert llm.seen_messages[1][-1] == {
             "role": "tool", "tool_call_id": "g", "content": "navigation result",
         }
     events = read_events(next((tmp_path / "runs/cli").glob("*/events.jsonl")))
-    assert events[0].content == "read"
+    assert events[0].content == task
     if navigate:
         assert events[2].tool_calls[0].id == "g"
 
@@ -332,7 +333,7 @@ async def test_type_forwards_submit(monkeypatch, submit):
     assert result.ok
 
 
-async def test_browser_session_keeps_connection_and_initial_url(tmp_path, monkeypatch):
+async def test_browser_session_keeps_connection_across_turns(tmp_path, monkeypatch):
     opened, closed = [], []
 
     async def enter(self):
@@ -346,14 +347,11 @@ async def test_browser_session_keeps_connection_and_initial_url(tmp_path, monkey
     monkeypatch.setattr(PlaywrightMCPBackend, "__aexit__", exit_browser)
     llm = FakeLLM([LLMResponse(content="one"), LLMResponse(content="two")])
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
-    async with presets.open_browser_agent(AgentConfig("fake"), url="https://test.local") as agent:
+    async with presets.open_browser_agent(AgentConfig("fake")) as agent:
         session = TraceSession.create(tmp_path)
         await agent.run("open", session)
         await agent.run("continue", session)
         assert len(opened) == 1 and not closed
-        assert [m["content"] for m in llm.seen_messages[1] if m["role"] == "user"] == [
-            "Task: open\n\nStarting URL: https://test.local", "Task: continue",
-        ]
     assert opened == closed
 
 

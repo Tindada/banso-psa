@@ -38,7 +38,7 @@ async def test_independent_conversations_and_cleanup(closed_agents):
     assert (await first.run("hello")).final_answer == "first"
     assert not second.trace.history
     assert (await first.run("again")).final_answer == "second"
-    assert first.agent.llm.seen_messages[1][1]["content"] == "Task: hello"
+    assert first.agent.llm.seen_messages[1][1]["content"] == "hello"
 
     await manager.close(a)
     assert closed_agents == [first.agent]

@@ -51,7 +51,7 @@ async def main():
 asyncio.run(main())
 ```
 
-For browser tasks, use `open_browser_agent(config, url=..., headless=True)` from [the same module](src/agent_app/presets.py). Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
+For browser tasks, use `open_browser_agent(config, headless=True)` from [the same module](src/agent_app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
 
 ## Reference
 

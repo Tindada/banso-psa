@@ -22,23 +22,17 @@ class ContextBuilder(Protocol):
 class SimpleContextBuilder(ContextBuilder):
     """Replay all decisions and tool results in order."""
 
-    def __init__(self, system_prompt: str = SYSTEM_PROMPT, *, user_context: str = "") -> None:
+    def __init__(self, system_prompt: str = SYSTEM_PROMPT) -> None:
         self.system_prompt = system_prompt
-        self.user_context = user_context
 
     def build(
         self,
         history: Sequence[Event],
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
-        initial_context = self.user_context
         for event in history:
             if isinstance(event, UserMessage):
-                content = f"Task: {event.content}"
-                if initial_context:
-                    content += f"\n\n{initial_context}"
-                    initial_context = ""
-                messages.append({"role": "user", "content": content})
+                messages.append({"role": "user", "content": event.content})
                 continue
             if not isinstance(event, StepRecord) or event.fatal_error:
                 continue

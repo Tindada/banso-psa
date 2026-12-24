@@ -6,7 +6,7 @@ from agent_app.presets import open_browser_agent, open_search_agent
 from agent_core.config import AgentConfig
 from agent_core.trace import TraceSession
 
-from .common import CLI_RUNS_DIR, parser_for, run_cli
+from .common import CLI_RUNS_DIR, parser_for, run_cli, with_starting_url
 
 
 async def _read_turn() -> str:
@@ -37,12 +37,13 @@ async def _run_cli(args: argparse.Namespace) -> int:
     try:
         config = AgentConfig.from_env(model=args.model)
         if args.mode == "browser":
-            context = open_browser_agent(config, args.max_steps, url=args.url, headless=args.headless)
+            context = open_browser_agent(config, args.max_steps, headless=args.headless)
         else:
             context = open_search_agent(config, args.max_steps)
 
         async with context as agent:
             session = TraceSession.create(CLI_RUNS_DIR)
+            starting_url = args.url
             print(f"Trace: {session.session_dir}  ·  /exit to quit", file=sys.stderr)
             while True:
                 try:
@@ -54,6 +55,9 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 if not task:
                     continue
 
+                if starting_url:
+                    task = with_starting_url(task, starting_url)
+                    starting_url = None
                 result = await agent.run(task, session)
                 if result.error:
                     print(result.error.splitlines()[0], file=sys.stderr)

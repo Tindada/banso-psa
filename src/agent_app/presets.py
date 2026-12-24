@@ -62,7 +62,6 @@ async def open_browser_agent(
     config: AgentConfig,
     max_steps: int = DEFAULT_MAX_STEPS,
     *,
-    url: str | None = None,
     headless: bool = False,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
@@ -72,10 +71,7 @@ async def open_browser_agent(
     async with PlaywrightMCPBackend(headless=headless) as browser:
         yield Agent(
             executor=Executor([browser]),
-            context_builder=SimpleContextBuilder(
-                system_prompt=f"{SYSTEM_PROMPT}\n{BROWSER_PROMPT}",
-                user_context=f"Starting URL: {url}" if url else "",
-            ),
+            context_builder=SimpleContextBuilder(system_prompt=f"{SYSTEM_PROMPT}\n{BROWSER_PROMPT}"),
             llm=llm,
             max_steps=max_steps,
             on_step=on_step,
