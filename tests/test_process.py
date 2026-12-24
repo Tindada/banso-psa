@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from agent_core.plugins.code.process import run_isolated
+from banso_psa.core.plugins.code.process import run_isolated
 
 
 async def test_process_result_and_errors():

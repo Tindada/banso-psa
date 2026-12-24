@@ -11,11 +11,11 @@ from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_app.presets import open_search_agent
-from agent_core.agent import Agent
-from agent_core.config import AgentConfig
-from agent_core.models import Event, RunFinished, UserMessage
-from agent_core.trace import TraceSession
+from banso_psa.app.presets import open_search_agent
+from banso_psa.core.agent import Agent
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.models import Event, RunFinished, UserMessage
+from banso_psa.core.trace import TraceSession
 
 logger = logging.getLogger(__name__)
 TITLE_LENGTH = 32

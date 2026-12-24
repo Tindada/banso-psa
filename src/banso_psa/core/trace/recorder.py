@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from agent_core.models import Event, LLMResponse, RunFinished, StepRecord, ToolResult, utc_timestamp
+from banso_psa.core.models import Event, LLMResponse, RunFinished, StepRecord, ToolResult, utc_timestamp
 
 _EVENT = TypeAdapter(Event)
 

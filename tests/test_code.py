@@ -5,13 +5,13 @@ import pytest
 
 pytest.importorskip("pydantic_monty")
 
-from agent_core import Agent, TraceSession
-from agent_core.trace import read_events
-from agent_core.executor import Executor
-from agent_core.models import LLMResponse, ToolCall
-from agent_core.plugins.code import runtime as code_runtime
-from agent_core.plugins.code.provider import CodeToolProvider
-from agent_core.plugins.code.runtime import MAX_OUTPUT, MontyRuntime
+from banso_psa.core import Agent, TraceSession
+from banso_psa.core.trace import read_events
+from banso_psa.core.executor import Executor
+from banso_psa.core.models import LLMResponse, ToolCall
+from banso_psa.core.plugins.code import runtime as code_runtime
+from banso_psa.core.plugins.code.provider import CodeToolProvider
+from banso_psa.core.plugins.code.runtime import MAX_OUTPUT, MontyRuntime
 
 from .fakes import FakeLLM
 

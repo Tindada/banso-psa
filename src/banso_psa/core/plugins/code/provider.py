@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field, ValidationError
 
-from agent_core.models import ToolCall, ToolResult
-from agent_core.tools import tool_schema
+from banso_psa.core.models import ToolCall, ToolResult
+from banso_psa.core.tools import tool_schema
 
 from .runtime import EXEC_TIMEOUT, MAX_FILE_BYTES, SDK_TIMEOUT, MontyRuntime
 

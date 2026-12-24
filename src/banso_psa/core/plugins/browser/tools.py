@@ -5,8 +5,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from agent_core.models import ToolCall
-from agent_core.tools import tool_schema
+from banso_psa.core.models import ToolCall
+from banso_psa.core.tools import tool_schema
 
 
 class ToolArgs(BaseModel):

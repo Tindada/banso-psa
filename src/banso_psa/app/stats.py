@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 
-from agent_core.models import Event, RunFinished, StepRecord
+from banso_psa.core.models import Event, RunFinished, StepRecord
 
 
 def run_stats(history: Iterable[Event], result: RunFinished) -> dict[str, int | float]:

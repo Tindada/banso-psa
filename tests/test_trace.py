@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from agent_core import Agent, Executor, TraceSession
-from agent_core.models import LLMResponse, RunStarted, ToolCall, ToolResult, UserMessage
-from agent_core.trace import TraceWriteError, read_events
+from banso_psa.core import Agent, Executor, TraceSession
+from banso_psa.core.models import LLMResponse, RunStarted, ToolCall, ToolResult, UserMessage
+from banso_psa.core.trace import TraceWriteError, read_events
 
 from .fakes import FakeLLM, FakeProvider
 
@@ -25,7 +25,7 @@ def test_metadata(tmp_path):
 
 async def test_step_latency_in_milliseconds(tmp_path, monkeypatch):
     now = 10.0
-    monkeypatch.setattr("agent_core.trace.recorder.time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr("banso_psa.core.trace.recorder.time", SimpleNamespace(perf_counter=lambda: now))
     session = TraceSession.create(tmp_path)
     async with session.step("run", 1):
         now += 0.125

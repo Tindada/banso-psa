@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from agent_core import Agent, Executor, TraceSession
-from agent_core.config import AgentConfig
-from agent_core.models import LLMResponse, StepRecord, ToolCall, ToolResult
-from agent_core.trace import read_events
+from banso_psa.core import Agent, Executor, TraceSession
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.models import LLMResponse, StepRecord, ToolCall, ToolResult
+from banso_psa.core.trace import read_events
 
 from .fakes import FakeProvider, FakeLLM
 
@@ -64,7 +64,7 @@ async def test_on_step_error_isolation(tmp_path, capsys):
 
 
 def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("agent_core.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("banso_psa.core.config.load_dotenv", lambda: None)
     monkeypatch.delenv("LLM_MODEL", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_BASE", raising=False)

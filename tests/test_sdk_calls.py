@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from agent_core.plugins.code.sdk_calls import wrap_sdk_functions
+from banso_psa.core.plugins.code.sdk_calls import wrap_sdk_functions
 
 
 async def test_concurrent_calls_recorded_in_start_order_with_bound_arguments():

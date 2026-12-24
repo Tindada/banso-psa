@@ -1,6 +1,6 @@
-# Agent Core
+# Banso PSA
 
-这是一个基于 Python 的工具调用 Agent。模型可以在同一会话中连续执行多个任务，复用对话历史和工具状态。项目提供两种预设：
+Banso PSA（Programmatic Search Agent）通过编写和执行 Python 代码完成搜索与分析。模型可以在同一会话中连续执行多个任务，复用对话历史和工具状态。项目提供两种预设：
 
 - **Search as Code**：模型通过 `exec(code)` 在 Monty 沙箱中执行 Python，搜索网页、下载文件、解析 Excel 和 PDF。变量和内存文件在会话内保留。
 - **Browser**：模型通过 Playwright MCP 操作 Chrome。每个会话使用独立的浏览器配置，页面和登录状态可跨轮保留。
@@ -9,9 +9,9 @@
 
 ## 模块边界
 
-- `src/agent_core/` 负责执行循环、上下文、工具和事件记录。保持核心独立于 CLI、统计展示和评测格式。
-- `src/agent_app/presets.py` 组装 Agent 并管理工具生命周期。搜索和浏览器的可选依赖按需导入。
-- `src/agent_app/cli/` 负责单次命令与多轮交互。`evaluation/batch.py` 直接使用 presets，每题新建会话。两者共用 `agent_app.stats.run_stats`。
+- `src/banso_psa/core/` 负责执行循环、上下文、工具和事件记录。保持核心独立于 CLI、统计展示和评测格式。
+- `src/banso_psa/app/presets.py` 组装 Agent 并管理工具生命周期。搜索和浏览器的可选依赖按需导入。
+- `src/banso_psa/app/cli/` 负责单次命令与多轮交互。`evaluation/batch.py` 直接使用 presets，每题新建会话。两者共用 `banso_psa.app.stats.run_stats`。
 
 ## 会话与事件
 

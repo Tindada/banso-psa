@@ -6,8 +6,8 @@ import pytest
 pytest.importorskip("pydantic_monty")
 aiohttp = pytest.importorskip("aiohttp")
 
-from agent_core.plugins.code.runtime import MontyRuntime
-from agent_core.plugins.code.sdk import http
+from banso_psa.core.plugins.code.runtime import MontyRuntime
+from banso_psa.core.plugins.code.sdk import http
 
 
 def mock_download(monkeypatch, *responses):

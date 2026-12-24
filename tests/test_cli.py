@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_app.cli.common import print_result, run_cli
-from agent_core.models import RunFinished, StepRecord, UsageStats
-from agent_core.trace import TraceSession
+from banso_psa.app.cli.common import print_result, run_cli
+from banso_psa.core.models import RunFinished, StepRecord, UsageStats
+from banso_psa.core.trace import TraceSession
 
 
 @pytest.mark.parametrize("status,code", [
@@ -46,10 +46,10 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
     from contextlib import asynccontextmanager
     from io import StringIO
 
-    from agent_app.cli import chat
-    from agent_core import Agent, Executor
-    from agent_core.models import LLMResponse, ToolCall, UserMessage
-    from agent_core.trace import read_events
+    from banso_psa.app.cli import chat
+    from banso_psa.core import Agent, Executor
+    from banso_psa.core.models import LLMResponse, ToolCall, UserMessage
+    from banso_psa.core.trace import read_events
     from .fakes import FakeLLM, FakeProvider
 
     llm = FakeLLM([

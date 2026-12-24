@@ -3,8 +3,8 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
-from agent_core.models import ToolCall, ToolResult
-from agent_core.tools import ToolProvider
+from banso_psa.core.models import ToolCall, ToolResult
+from banso_psa.core.tools import ToolProvider
 
 
 class Executor:

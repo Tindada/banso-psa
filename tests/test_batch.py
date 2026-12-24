@@ -4,8 +4,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from agent_core.config import AgentConfig
-from agent_core.models import RunFinished, StepRecord, UsageStats
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.models import RunFinished, StepRecord, UsageStats
 from evaluation import batch
 
 

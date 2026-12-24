@@ -41,7 +41,7 @@ The original comparison used [DeepSeek’s off-peak rates](https://api-docs.deep
 
 ## Run the benchmark
 
-Run these commands from the browser-agent repository root. Adjust `eval_dir` to point to your banso-dsh checkout.
+Run these commands from the banso-psa repository root. Adjust `eval_dir` to point to your banso-dsh checkout.
 
 The batch reads the answer hash from `source.json` and sends only the question to each fresh agent. Answering and judging incur API charges.
 

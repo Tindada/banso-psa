@@ -6,7 +6,7 @@ from typing import Any
 
 import litellm
 
-from agent_core.models import LLMResponse, ToolCall, UsageStats
+from banso_psa.core.models import LLMResponse, ToolCall, UsageStats
 
 litellm.suppress_debug_info = True
 

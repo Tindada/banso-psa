@@ -5,11 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 
-from agent_app.presets import open_search_agent
-from agent_app.stats import run_stats
-from agent_core.agent import DEFAULT_MAX_STEPS
-from agent_core.config import AgentConfig
-from agent_core.trace import TraceSession
+from banso_psa.app.presets import open_search_agent
+from banso_psa.app.stats import run_stats
+from banso_psa.core.agent import DEFAULT_MAX_STEPS
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.trace import TraceSession
 
 
 def read_rows(data: bytes) -> list[dict]:

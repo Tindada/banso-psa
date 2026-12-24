@@ -4,10 +4,10 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from agent_app.web import sessions
-from agent_core.agent import Agent
-from agent_core.executor import Executor
-from agent_core.models import LLMResponse, UserMessage
+from banso_psa.app.web import sessions
+from banso_psa.core.agent import Agent
+from banso_psa.core.executor import Executor
+from banso_psa.core.models import LLMResponse, UserMessage
 from tests.fakes import FakeLLM
 
 
@@ -91,7 +91,7 @@ async def test_running_session_not_closed(closed_agents, monkeypatch):
 async def web_client():
     pytest.importorskip("fastapi")
     httpx = pytest.importorskip("httpx")
-    from agent_app.web.app import app
+    from banso_psa.app.web.app import app
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)

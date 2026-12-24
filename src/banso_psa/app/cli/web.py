@@ -1,4 +1,4 @@
-"""Start the local Search Agent web interface."""
+"""Start the local Banso PSA web interface."""
 
 import argparse
 import socket
@@ -42,6 +42,6 @@ def main() -> None:
     if not args.no_open and not _listening(args.port):
         threading.Thread(target=_open_when_ready, args=(args.port, stopped), daemon=True).start()
     try:
-        uvicorn.run("agent_app.web.app:app", host=HOST, port=args.port, reload=args.reload)
+        uvicorn.run("banso_psa.app.web.app:app", host=HOST, port=args.port, reload=args.reload)
     finally:
         stopped.set()

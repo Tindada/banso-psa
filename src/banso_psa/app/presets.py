@@ -4,13 +4,13 @@ import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
-from agent_core.agent import DEFAULT_MAX_STEPS, Agent
-from agent_core.config import AgentConfig
-from agent_core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
-from agent_core.executor import Executor
-from agent_core.llm.client import LLMClient
-from agent_core.models import StepRecord
-from agent_core.plugins.code.prompts import SEARCH_PROMPT
+from banso_psa.core.agent import DEFAULT_MAX_STEPS, Agent
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
+from banso_psa.core.executor import Executor
+from banso_psa.core.llm.client import LLMClient
+from banso_psa.core.models import StepRecord
+from banso_psa.core.plugins.code.prompts import SEARCH_PROMPT
 
 SANDBOX_RESET = "The Python sandbox was reset before this turn. Earlier variables and files are unavailable."
 
@@ -27,12 +27,12 @@ async def open_search_agent(
     *,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
-    from agent_core.plugins.code.provider import CodeToolProvider
-    from agent_core.plugins.code.runtime import MontyRuntime
-    from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
-    from agent_core.plugins.code.sdk.excel import ExcelSDK
-    from agent_core.plugins.code.sdk.http import HttpSDK
-    from agent_core.plugins.code.sdk.pdf import PDFSDK
+    from banso_psa.core.plugins.code.provider import CodeToolProvider
+    from banso_psa.core.plugins.code.runtime import MontyRuntime
+    from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
+    from banso_psa.core.plugins.code.sdk.excel import ExcelSDK
+    from banso_psa.core.plugins.code.sdk.http import HttpSDK
+    from banso_psa.core.plugins.code.sdk.pdf import PDFSDK
 
     key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     if not key and config.model.startswith("deepseek/") and not config.api_base:
@@ -68,7 +68,7 @@ async def open_browser_agent(
     headless: bool = False,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
-    from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
+    from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 
     llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
     async with PlaywrightMCPBackend(headless=headless) as browser:

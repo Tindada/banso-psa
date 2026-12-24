@@ -7,8 +7,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agent_app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
-from agent_core.models import RunFinished, UserMessage
+from banso_psa.app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
+from banso_psa.core.models import RunFinished, UserMessage
 
 STATIC_DIR = Path(__file__).with_name("static")
 IDLE_TIMEOUT = 30 * 60

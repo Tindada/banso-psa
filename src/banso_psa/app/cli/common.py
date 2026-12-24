@@ -2,10 +2,10 @@ import argparse
 import asyncio
 import sys
 
-from agent_app.stats import run_stats
-from agent_core.agent import DEFAULT_MAX_STEPS
-from agent_core.models import RunFinished, StepRecord
-from agent_core.trace import TraceSession
+from banso_psa.app.stats import run_stats
+from banso_psa.core.agent import DEFAULT_MAX_STEPS
+from banso_psa.core.models import RunFinished, StepRecord
+from banso_psa.core.trace import TraceSession
 
 CLI_RUNS_DIR = "runs/cli"
 

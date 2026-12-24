@@ -78,10 +78,10 @@ async function selectSession(id) {
     if (version !== revision) return;
     intro.hidden = data.messages.length > 0 || data.busy;
     for (const message of data.messages) {
-      addMessage(message.role === "user" ? "你" : "Search Agent", message.content);
+      addMessage(message.role === "user" ? "你" : "Banso", message.content);
     }
     const busy = data.busy || pending.has(id);
-    if (busy) addMessage("Search Agent", "正在处理…");
+    if (busy) addMessage("Banso", "正在处理…");
     messages.scrollTop = messages.scrollHeight;
     controls({ busy, interruptible: data.interruptible });
     if (busy && (!pending.has(id) || !data.interruptible)) {
@@ -175,7 +175,7 @@ form.addEventListener("submit", async event => {
   notice.textContent = "";
   intro.hidden = true;
   addMessage("你", content);
-  addMessage("Search Agent", "正在处理…");
+  addMessage("Banso", "正在处理…");
   messages.scrollTop = messages.scrollHeight;
   controls({ busy: true, interruptible: true });
   renderSidebar();

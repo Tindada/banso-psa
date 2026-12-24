@@ -1,7 +1,7 @@
 [project]
-name = "agent-core"
+name = "banso-psa"
 version = "0.1.0"
-description = "Tool-driven agent framework with optional Playwright browser tools"
+description = "Programmatic search agent with a Python sandbox and optional Playwright browser tools"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -14,7 +14,7 @@ dependencies = [
 browser = ["mcp>=1.9.0"]
 code = ["pydantic-monty>=1.7.0,<2"]
 search = [
-    "agent-core[code]",
+    "banso-psa[code]",
     "aiohttp>=3.12,<4",
     "defusedxml>=0.7.1,<1",
     "httpx[socks]>=0.27,<1",
@@ -27,17 +27,17 @@ web = [
 ]
 
 [project.scripts]
-agent-chat = "agent_app.cli.chat:main"
-agent-web = "agent_app.cli.web:main"
-browser-agent = "agent_app.cli.browser:main"
-search-agent = "agent_app.cli.search:main"
+agent-chat = "banso_psa.app.cli.chat:main"
+agent-web = "banso_psa.app.cli.web:main"
+browser-agent = "banso_psa.app.cli.browser:main"
+search-agent = "banso_psa.app.cli.search:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agent_core", "src/agent_app"]
+packages = ["src/banso_psa"]
 
 [dependency-groups]
 dev = [

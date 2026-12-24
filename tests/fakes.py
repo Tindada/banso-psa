@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_core.llm.client import LLMClient
-from agent_core.models import LLMResponse, ToolCall, ToolResult
+from banso_psa.core.llm.client import LLMClient
+from banso_psa.core.models import LLMResponse, ToolCall, ToolResult
 
 
 class FakeProvider:

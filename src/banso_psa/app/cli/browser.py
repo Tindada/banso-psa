@@ -1,9 +1,9 @@
 import argparse
 import sys
 
-from agent_app.presets import open_browser_agent
-from agent_core.config import AgentConfig
-from agent_core.trace import TraceSession
+from banso_psa.app.presets import open_browser_agent
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli, with_starting_url
 

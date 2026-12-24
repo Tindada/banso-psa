@@ -14,15 +14,15 @@ pytest.importorskip("mcp")
 from mcp import types as mcp_types
 from mcp.shared.exceptions import MCPError
 
-from agent_core import Agent, Executor
-from agent_core.models import LLMResponse, StepRecord, ToolCall
-from agent_core.trace import TraceSession, read_events
-from agent_app import presets
-from agent_core.config import AgentConfig
-from agent_app.cli import browser as cli
-from agent_core.plugins.browser import mcp_backend
-from agent_core.plugins.browser.mcp_backend import PlaywrightMCPBackend
-from agent_core.plugins.browser.tools import validate_tool_call
+from banso_psa.core import Agent, Executor
+from banso_psa.core.models import LLMResponse, StepRecord, ToolCall
+from banso_psa.core.trace import TraceSession, read_events
+from banso_psa.app import presets
+from banso_psa.core.config import AgentConfig
+from banso_psa.app.cli import browser as cli
+from banso_psa.core.plugins.browser import mcp_backend
+from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
+from banso_psa.core.plugins.browser.tools import validate_tool_call
 
 from .fakes import FakeLLM
 
@@ -273,7 +273,7 @@ async def test_explicit_observation_history_after_navigation_failure(tmp_path, m
 @pytest.mark.parametrize("url,navigate", [(None, False), ("https://test.local", False), ("https://test.local", True)])
 async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, navigate):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("agent_core.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("banso_psa.core.config.load_dotenv", lambda: None)
     calls = []
 
     async def enter(self):

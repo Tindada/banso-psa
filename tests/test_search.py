@@ -6,13 +6,13 @@ import pytest
 
 pytest.importorskip("pydantic_monty")
 
-from agent_app import presets
-from agent_app.cli import search
-from agent_core.config import AgentConfig
-from agent_core.models import LLMResponse, ToolCall, UserMessage
-from agent_core.plugins.code.runtime import MontyRuntime
-from agent_core.plugins.code.sdk.deepseek import DeepSeekSDK
-from agent_core.trace import TraceSession
+from banso_psa.app import presets
+from banso_psa.app.cli import search
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.models import LLMResponse, ToolCall, UserMessage
+from banso_psa.core.plugins.code.runtime import MontyRuntime
+from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
+from banso_psa.core.trace import TraceSession
 
 from .fakes import FakeLLM
 

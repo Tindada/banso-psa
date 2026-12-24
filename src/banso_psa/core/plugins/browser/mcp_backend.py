@@ -11,7 +11,7 @@ from mcp import ClientSession, StdioServerParameters, types as mcp_types
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
 
-from agent_core.models import ToolCall, ToolResult
+from banso_psa.core.models import ToolCall, ToolResult
 
 from .base import Observation
 from .tools import (

@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from agent_core import Executor
-from agent_core.models import ToolCall, ToolResult
+from banso_psa.core import Executor
+from banso_psa.core.models import ToolCall, ToolResult
 from .fakes import FakeProvider
 
 

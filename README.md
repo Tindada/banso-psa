@@ -1,6 +1,6 @@
-# Agent Core
+# Banso PSA
 
-Run a web search in a persistent Python sandbox or control Chrome with Playwright. Use a single command, an interactive chat or the Python API.
+Banso PSA (Programmatic Search Agent) writes and runs Python code in a persistent sandbox to search the web and analyze results. It can also control Chrome with Playwright. Use a single command, an interactive chat or the Python API.
 
 ## Quick start
 
@@ -36,9 +36,9 @@ Run `uv sync --extra search`, then reuse the same agent and session for each tur
 ```python
 import asyncio
 
-from agent_app.presets import open_search_agent
-from agent_core.config import AgentConfig
-from agent_core.trace import TraceSession
+from banso_psa.app.presets import open_search_agent
+from banso_psa.core.config import AgentConfig
+from banso_psa.core.trace import TraceSession
 
 
 async def main():
@@ -53,7 +53,7 @@ async def main():
 asyncio.run(main())
 ```
 
-For browser tasks, use `open_browser_agent(config, headless=True)` from [the same module](src/agent_app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
+For browser tasks, use `open_browser_agent(config, headless=True)` from [the same module](src/banso_psa/app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
 
 ## Reference
 

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
-from agent_core.llm.client import LLMClient
+from banso_psa.core.llm.client import LLMClient
 
 
 def tool_call(call_id, name, arguments):
@@ -23,8 +23,8 @@ def complete(monkeypatch):
                 prompt_tokens_details=SimpleNamespace(cached_tokens=7),
             ),
         )
-        monkeypatch.setattr("agent_core.llm.client.litellm.acompletion", AsyncMock(return_value=raw))
-        monkeypatch.setattr("agent_core.llm.client.litellm.completion_cost", lambda **_: 0.0)
+        monkeypatch.setattr("banso_psa.core.llm.client.litellm.acompletion", AsyncMock(return_value=raw))
+        monkeypatch.setattr("banso_psa.core.llm.client.litellm.completion_cost", lambda **_: 0.0)
         return await LLMClient(model="deepseek/deepseek-flash").complete(messages=[], tools=[])
 
     return run
