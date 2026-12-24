@@ -6,33 +6,15 @@ Run a web search in a persistent Python sandbox or control Chrome with Playwrigh
 
 Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Copy [`.env.example`](.env.example) to `.env` and set `LLM_MODEL` and `LLM_API_KEY` for a model that supports tool calls. Set `LLM_API_BASE` for a custom endpoint.
 
-### Search
-
 Set `DEEPSEEK_API_KEY` for search and fetch. A `deepseek/` model using the default endpoint can reuse `LLM_API_KEY`. Search and fetch charges are separate from the displayed model cost.
 
 ```bash
-uv run --extra search search-agent "Find the DeepSearchQA dataset size and cite the source"
+uv run --extra web --extra search agent-web
 ```
 
-### Browser
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Use `--port 8080` to change the port or `--reload` to restart on Python edits. Restarting ends active sessions. Traces remain in `runs/web/<session_id>/events.jsonl` and may contain private data.
 
-Install Chrome and Node.js with `npx`. Omit `--headless` to watch the browser.
-
-```bash
-uv run --extra browser browser-agent "Find the top story and its link" \
-  --url https://news.ycombinator.com --headless
-```
-
-Both commands accept `--model` and `--max-steps` (default 20).
-
-### Interactive chat
-
-```bash
-uv run --extra search agent-chat
-uv run --extra browser agent-chat browser --url https://news.ycombinator.com --headless
-```
-
-Each turn gets its own `--max-steps` budget. Chat keeps tool state and history until you enter `/exit` or press Ctrl+D. It hides step details. All three CLI commands save traces to `runs/cli/<session_id>/events.jsonl` under the working directory.
+For single tasks and interactive terminal chat, see [CLI commands](docs/cli.md).
 
 ## DeepSearchQA
 

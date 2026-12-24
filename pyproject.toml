@@ -21,9 +21,14 @@ search = [
     "openpyxl>=3.1.5,<4",
     "pypdf>=7.4.2,<8",
 ]
+web = [
+    "fastapi>=0.168.4",
+    "uvicorn>=0.57.0",
+]
 
 [project.scripts]
 agent-chat = "agent_app.cli.chat:main"
+agent-web = "agent_app.cli.web:main"
 browser-agent = "agent_app.cli.browser:main"
 search-agent = "agent_app.cli.search:main"
 

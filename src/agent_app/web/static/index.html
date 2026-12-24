@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search Agent · Agent Core</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <b><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/>
+    </svg>Agent Core</b>
+    <button id="close" disabled>关闭当前对话</button>
+  </header>
+  <aside>
+    <button id="create" disabled>＋ 新建对话</button>
+    <small>活跃会话</small>
+    <nav aria-label="活跃会话"></nav>
+  </aside>
+  <main>
+    <div id="intro">
+      <b>SEARCH AS CODE</b>
+      <h1>今天想查点什么？</h1>
+      <small>可以搜索网页、整理资料，或用 Python 计算。</small>
+    </div>
+    <section id="messages" role="log" aria-label="问答记录"></section>
+    <div id="notice" role="alert"></div>
+    <form>
+      <textarea rows="3" aria-label="问题" placeholder="输入问题，按 Enter 发送，Shift + Enter 换行" required disabled></textarea>
+      <footer>
+        <small>每个对话都有独立的 Python 沙箱</small>
+        <button type="submit" disabled>发送 ↑</button>
+      </footer>
+    </form>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
