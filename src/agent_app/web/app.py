@@ -97,8 +97,9 @@ async def list_sessions(request: Request, details: bool = False):
 
 @app.get("/sessions/{session_id}")
 async def session_history(session_id: str, request: Request):
+    manager = request.app.state.manager
     with session_errors():
-        history, busy = await request.app.state.manager.history(session_id)
+        history, busy = await manager.history(session_id)
 
     messages = []
     for event in history:
@@ -106,20 +107,31 @@ async def session_history(session_id: str, request: Request):
             messages.append({"role": "user", "content": event.content})
         elif isinstance(event, RunFinished):
             text = event.final_answer or "Agent 没有返回文字。"
-            if event.status != "completed":
+            if event.status == "interrupted":
+                text = "已停止"
+            elif event.status != "completed":
                 text = f"任务未完成（{event.status}），请查看 runs/web 中的记录。"
             messages.append({"role": "assistant", "content": text})
-    return {"messages": messages, "busy": busy}
+    return {"messages": messages, "busy": busy, "interruptible": manager.can_interrupt(session_id)}
+
+
+@app.post("/sessions/{session_id}/interrupt")
+async def interrupt_session(session_id: str, request: Request):
+    with session_errors():
+        return {"accepted": request.app.state.manager.interrupt(session_id)}
 
 
 @app.post("/sessions/{session_id}/chat")
 async def session_chat(session_id: str, message: Message, request: Request):
     with session_errors():
-        result = await request.app.state.manager.run(session_id, message.content)
+        # Keep the run independent of the HTTP request, even on disconnect.
+        result = await asyncio.shield(request.app.state.manager.run(session_id, message.content))
 
+    if result.status == "interrupted":
+        return {"status": result.status, "message": "已停止"}
     if result.status != "completed":
         raise HTTPException(502, f"Agent 未完成任务（{result.status}），请查看 runs/web 中的记录")
-    return {"message": result.final_answer}
+    return {"status": result.status, "message": result.final_answer}
 
 
 @app.delete("/sessions/{session_id}", status_code=204)

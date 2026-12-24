@@ -35,14 +35,34 @@ class WebSession:
     resources: AsyncExitStack
     closing: bool = False
     idle_since: float = field(default_factory=time.monotonic)
+    current_task: asyncio.Task | None = None
 
     async def run(self, message: str) -> RunFinished:
         if self.closing or self.trace.run_lock.locked():
             raise SessionBusyError("Session is closing or busy")
+        task = asyncio.current_task()
+        self.current_task = task
         try:
             return await self.agent.run(message, self.trace)
+        except asyncio.CancelledError:
+            # Only an explicit interrupt clears the reference before the task exits.
+            if self.current_task is not None:
+                raise
+            result = self.trace.history[-1]
+            if not isinstance(result, RunFinished) or result.status != "interrupted":
+                raise
+            task.uncancel()
+            return result
         finally:
+            self.current_task = None
             self.idle_since = time.monotonic()
+
+    def interrupt(self) -> bool:
+        task = self.current_task
+        if task is None:
+            return False
+        self.current_task = None
+        return task.cancel()
 
 
 class SessionManager:
@@ -123,13 +143,30 @@ class SessionManager:
         finally:
             self._reserved.remove(session_id)
 
+    def can_interrupt(self, session_id: str) -> bool:
+        session = self._sessions.get(session_id)
+        return session is not None and session.current_task is not None
+
+    def interrupt(self, session_id: str) -> bool:
+        if session_id in self._reserved:
+            raise SessionBusyError("Session is opening or being deleted")
+        session = self._sessions.get(session_id)
+        if session is None:
+            self._saved_session(session_id)
+            return False
+        return session.interrupt()
+
     async def run(self, session_id: str, message: str) -> RunFinished:
         session = self._sessions.get(session_id)
         if session is None:
             with self._reserve(session_id):
                 trace = await asyncio.to_thread(self._load, session_id)
                 session = await self._open(trace)
-        return await session.run(message)
+        result = await session.run(message)
+        if result.status == "interrupted":
+            # Cancellation during Python execution invalidates the sandbox.
+            await self.close(session_id)
+        return result
 
     async def delete(self, session_id: str) -> None:
         with self._reserve(session_id):

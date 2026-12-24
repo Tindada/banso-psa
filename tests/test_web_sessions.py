@@ -120,6 +120,64 @@ async def test_session_routes(closed_agents):
         assert (await client.post("/sessions/missing/chat", json=body)).status_code == 404
 
 
+async def test_interrupt_and_resume(closed_agents, monkeypatch):
+    entered, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def complete(messages, tools):
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            stopping.set()
+            await asyncio.wait_for(release.wait(), timeout=3)
+
+    async with web_client() as (client, manager):
+        key = await manager.create()
+        session = manager.get(key)
+        monkeypatch.setattr(session.agent.llm, "complete", complete)
+        url = f"/sessions/{key}"
+        stop = f"{url}/interrupt"
+        body = {"content": "hello"}
+        chat = asyncio.create_task(client.post(f"{url}/chat", json=body))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert (await client.post(stop)).json()["accepted"]
+        await asyncio.wait_for(stopping.wait(), timeout=2)
+        assert not (await client.get(url)).json()["interruptible"]
+        assert not (await client.post(stop)).json()["accepted"]
+        assert (await client.delete(f"{url}?confirm=true")).status_code == 409
+        assert (await client.post(f"{url}/chat", json=body)).status_code == 409
+        release.set()
+        assert (await chat).json() == {"status": "interrupted", "message": "已停止"}
+        assert closed_agents == [session.agent]
+        assert (await client.get(url)).json()["messages"][-1]["content"] == "已停止"
+        assert not (await client.post(stop)).json()["accepted"]
+        await manager.run(key, "continue")
+        history = manager.get(key).trace.history
+        assert [e.content for e in history if isinstance(e, UserMessage)] == ["hello", "reset", "continue"]
+
+
+async def test_disconnect_keeps_running(closed_agents, monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def complete(messages, tools):
+        entered.set()
+        await asyncio.wait_for(release.wait(), timeout=3)
+        return LLMResponse(content="done")
+
+    async with web_client() as (client, manager):
+        key = await manager.create()
+        url = f"/sessions/{key}"
+        monkeypatch.setattr(manager.get(key).agent.llm, "complete", complete)
+        chat = asyncio.create_task(client.post(f"{url}/chat", json={"content": "hello"}))
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        chat.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await chat
+        assert (await client.get(url)).json()["interruptible"]
+        release.set()
+        assert (await manager.get(key).current_task).status == "completed"
+
+
 async def test_resume_after_restart(closed_agents):
     async with web_client() as (_, manager):
         key = await manager.create()

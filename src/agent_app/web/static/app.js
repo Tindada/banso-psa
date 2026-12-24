@@ -14,6 +14,7 @@ let loading = true;
 let revision = 0;
 const drafts = new Map();
 const pending = new Set();
+const stopping = new Set();
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -39,11 +40,16 @@ function renderSidebar() {
   }
 }
 
-function controls(busy = false) {
+function controls({ busy = false, interruptible = false } = {}) {
+  const stoppingNow = stopping.has(activeId);
+  send.type = interruptible ? "button" : "submit";
+  send.textContent = stoppingNow ? "停止中…" : interruptible ? "停止 ■" : "发送 ↑";
+  send.onclick = interruptible ? () => interruptSession(activeId) : null;
+  send.title = interruptible ? "停止后会保留对话，并重置 Python 沙箱" : "";
   input.disabled = loading;
   create.disabled = loading;
-  send.disabled = loading || busy || pending.has(activeId);
-  deleteButton.disabled = !activeId || send.disabled;
+  send.disabled = loading || stoppingNow || (busy && !interruptible);
+  deleteButton.disabled = !activeId || loading || stoppingNow || busy;
 }
 
 function addMessage(author, text) {
@@ -66,7 +72,7 @@ async function selectSession(id) {
   messages.replaceChildren();
   intro.hidden = Boolean(id);
   renderSidebar();
-  controls(true);
+  controls({ busy: true });
   try {
     const data = id ? await api(`/sessions/${id}`) : { messages: [] };
     if (version !== revision) return;
@@ -74,15 +80,37 @@ async function selectSession(id) {
     for (const message of data.messages) {
       addMessage(message.role === "user" ? "你" : "Search Agent", message.content);
     }
-    if (data.busy || pending.has(id)) addMessage("Search Agent", "正在处理…");
+    const busy = data.busy || pending.has(id);
+    if (busy) addMessage("Search Agent", "正在处理…");
     messages.scrollTop = messages.scrollHeight;
-    controls(data.busy);
-    if (data.busy && !pending.has(id)) {
+    controls({ busy, interruptible: data.interruptible });
+    if (busy && (!pending.has(id) || !data.interruptible)) {
       setTimeout(() => { if (version === revision) selectSession(id); }, 1500);
     }
   } catch (error) {
     if (version === revision) notice.textContent = error.message + " 请刷新页面。";
   }
+}
+
+async function refreshActive(id, errorText) {
+  if (id !== activeId) return;
+  await selectSession(id);
+  if (errorText && id === activeId) notice.textContent = errorText;
+}
+
+async function interruptSession(id) {
+  stopping.add(id);
+  controls({ busy: true, interruptible: true });
+  let errorText = "";
+  try {
+    const result = await api(`/sessions/${id}/interrupt`, { method: "POST" });
+    if (result.accepted && pending.has(id)) return;
+  } catch (error) {
+    errorText = error.message;
+  } finally {
+    stopping.delete(id);
+  }
+  await refreshActive(id, errorText);
 }
 
 async function newSession() {
@@ -134,7 +162,7 @@ input.addEventListener("keydown", event => {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const content = input.value.trim();
-  if (!content || send.disabled) return;
+  if (!content || send.disabled || send.type !== "submit") return;
   if (!activeId) {
     await updateSessions(newSession);
     if (!activeId) return;
@@ -149,7 +177,7 @@ form.addEventListener("submit", async event => {
   addMessage("你", content);
   addMessage("Search Agent", "正在处理…");
   messages.scrollTop = messages.scrollHeight;
-  controls();
+  controls({ busy: true, interruptible: true });
   renderSidebar();
 
   let errorText = "";
@@ -164,10 +192,7 @@ form.addEventListener("submit", async event => {
   } finally {
     pending.delete(id);
     renderSidebar();
-    if (id === activeId) {
-      await selectSession(id);
-      if (errorText && id === activeId) notice.textContent = errorText;
-    }
+    await refreshActive(id, errorText);
   }
 });
 

@@ -17,6 +17,8 @@ form:focus-within { border-color: #479888; }
 textarea { width: 100%; font: inherit; color: inherit; border: 0; outline: none; resize: vertical; }
 button { flex: none; background: #11695b; color: white; font: inherit; padding: 8px 20px; border: 0; border-radius: 12px; cursor: pointer; }
 button:hover { background: #084c42; }
+form button[type="button"] { background: #a33e29; }
+form button[type="button"]:hover { background: #842e1d; }
 button:disabled { opacity: .65; cursor: wait; }
 body { height: 100dvh; display: grid; grid-template: auto 1fr / 252px minmax(0, 1fr); }
 header { grid-column: 1 / -1; background: white; padding: 14px 24px; }
