@@ -1,6 +1,8 @@
 # DeepSearchQA · 100 questions
 
-Both Search as Code (SAC) runs used `deepseek/deepseek-flash` on the same 37 single-answer and 63 set-answer questions. The judge used `deepseek-flash` with the same prompt, thinking disabled and temperature 0.
+Web Baseline and both Search as Code (SAC) runs used **DeepSeek-V4.1-Flash-1214** with `reasoning_effort` set to `high`. All three runs answered the same 37 single-answer and 63 set-answer questions.
+
+The judge used the same model (`deepseek-flash`) with thinking disabled, temperature 0 and the same prompt across all runs.
 
 | Metric | Web Baseline | SAC `759bfd9` | SAC `887b438` |
 | --- | ---: | ---: | ---: |
@@ -21,7 +23,7 @@ F1 rose by **0.97 percentage points** from the previous SAC run, calculated befo
 
 All runs use `scoring/flash_001`. Token counts, costs and times cover only the final 100 answers per run and exclude judging and discarded attempts.
 
-- Web Baseline (`web_baseline_100_001`) and SAC `759bfd9` used DeepSeek-V4.1-Flash-1214.
+- Web Baseline used run ID `web_baseline_100_001`.
 - SAC `759bfd9` (`sac_100_001_merged`) kept 96 answers from a 60-step run and retried cases 68, 89, 92 and 96 with a 1,000-step limit.
 - SAC `887b438` (`sac_100_002`) allowed 1,000 steps per question. Case 59 restarted after an interruption. Case 75 succeeded on retry after an API timeout.
 

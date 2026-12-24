@@ -14,20 +14,20 @@ uv run --extra web --extra search agent-web
 
 The default browser opens [http://127.0.0.1:8000](http://127.0.0.1:8000) on startup. Use `--no-open` to skip this, `--port 8080` to change the port, or `--reload` to restart on Python edits without opening another tab.
 
-After a restart, you can browse saved conversations and send a message to resume in a fresh Python sandbox. Keep a single server process per trace directory. Traces in `runs/web/<session_id>/events.jsonl` may contain private data.
+Restarting the server keeps your chat history but resets the Python sandbox.
 
 For single tasks and interactive terminal chat, see [CLI commands](docs/cli.md).
 
 ## DeepSearchQA
 
-Search as Code (SAC) answered the same 100 questions as Web Baseline. Changes are relative to Web Baseline.
+Banso PSA used the Search as Code preset to answer the same 100 questions as Web Baseline. Changes are relative to Web Baseline.
 
 | Version | F1 | Fully correct | Cached input / question | Uncached input / question | Total tokens / question |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Web Baseline | 88.99% | 75% | 1,111,615 | 56,453 | 1,177,989 |
-| SAC `887b438` | **93.58%** (+4.59 pp) | **84%** (+9 pp) | 554,486 (-50.12%) | 27,296 (-51.65%) | 590,885 (-49.84%) |
+| Banso PSA `887b438` | **93.58%** (+4.59 pp) | **84%** (+9 pp) | 554,486 (-50.12%) | 27,296 (-51.65%) | 590,885 (-49.84%) |
 
-See [benchmark details](evaluation/deepsearchqa.md) for the previous SAC run, retry settings and reproduction steps.
+See [benchmark details](evaluation/deepsearchqa.md) for the previous run, retry settings and reproduction steps.
 
 ## Multi-turn Python API
 
@@ -57,5 +57,6 @@ For browser tasks, use `open_browser_agent(config, headless=True)` from [the sam
 
 ## Reference
 
-- [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay. Keep traces private because they contain prompts and tool output.
+- [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay.
+- Run only one server process per trace directory. Keep `runs/web/<session_id>/events.jsonl` private because it contains prompts and tool output.
 - Run `uv run pytest` for core tests or `uv run --all-extras pytest` for the full suite.
