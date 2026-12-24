@@ -4,9 +4,10 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 import stat
 import time
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class SessionManager:
     def __init__(self, runs_dir: str | Path = "runs/web"):
         self._root = Path(runs_dir).absolute()
         self._sessions: dict[str, WebSession] = {}
-        self._opening: set[str] = set()
+        self._reserved: set[str] = set()
 
     def _saved_session(self, session_id: str) -> tuple[Path, int]:
         directory = self._root / session_id
@@ -92,7 +93,7 @@ class SessionManager:
             trace = await asyncio.to_thread(self._load, session_id)
             session = self._sessions.get(session_id)
             if session is None:
-                return trace.history, session_id in self._opening
+                return trace.history, session_id in self._reserved
         return session.trace.history, session.closing or session.trace.run_lock.locked()
 
     async def _open(self, trace: TraceSession | None = None) -> WebSession:
@@ -112,26 +113,45 @@ class SessionManager:
     def get(self, session_id: str) -> WebSession:
         return self._sessions[session_id]
 
+    @contextmanager
+    def _reserve(self, session_id: str):
+        if session_id in self._reserved:
+            raise SessionBusyError("Session is opening or being deleted")
+        self._reserved.add(session_id)
+        try:
+            yield
+        finally:
+            self._reserved.remove(session_id)
+
     async def run(self, session_id: str, message: str) -> RunFinished:
-        if session_id in self._opening:
-            raise SessionBusyError("Session is opening")
         session = self._sessions.get(session_id)
         if session is None:
-            # Reserve the ID before awaiting disk I/O or starting the sandbox.
-            self._opening.add(session_id)
-            try:
+            with self._reserve(session_id):
                 trace = await asyncio.to_thread(self._load, session_id)
                 session = await self._open(trace)
-            finally:
-                self._opening.remove(session_id)
         return await session.run(message)
 
+    async def delete(self, session_id: str) -> None:
+        with self._reserve(session_id):
+            session = self._sessions.get(session_id)
+            if session is None:
+                directory, _ = self._saved_session(session_id)
+            else:
+                # A new session has no events.jsonl until its first message.
+                directory = session.trace.session_dir
+                await self.close(session_id)
+
+            # A cancelled request cannot stop a worker thread mid-deletion.
+            removal = asyncio.create_task(asyncio.to_thread(shutil.rmtree, directory))
+            try:
+                await asyncio.shield(removal)
+            except asyncio.CancelledError:
+                await removal
+                raise
+
     async def close(self, session_id: str, *, wait: bool = False) -> None:
-        if session_id in self._opening:
-            raise SessionBusyError("Session is opening")
         session = self._sessions.get(session_id)
         if session is None:
-            self._saved_session(session_id)
             return
         if not wait and session.trace.run_lock.locked():
             raise SessionBusyError("Session is closing or busy")

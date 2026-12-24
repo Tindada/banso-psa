@@ -4,7 +4,7 @@ const send = form.querySelector("button");
 const messages = document.querySelector("#messages");
 const nav = document.querySelector("nav");
 const create = document.querySelector("#create");
-const closeButton = document.querySelector("#close");
+const deleteButton = document.querySelector("#delete");
 const notice = document.querySelector("#notice");
 const intro = document.querySelector("#intro");
 
@@ -43,7 +43,7 @@ function controls(busy = false) {
   input.disabled = loading;
   create.disabled = loading;
   send.disabled = loading || busy || pending.has(activeId);
-  closeButton.disabled = !activeId || send.disabled;
+  deleteButton.disabled = !activeId || send.disabled;
 }
 
 function addMessage(author, text) {
@@ -57,7 +57,8 @@ async function selectSession(id) {
   // Ignore late responses if the user has already switched conversations.
   const version = ++revision;
   // null is the local draft, before the first message creates a session.
-  drafts.set(activeId, input.value);
+  if (input.value) drafts.set(activeId, input.value);
+  else drafts.delete(activeId);
   activeId = id;
   sessionStorage.setItem("activeId", id || "");
   input.value = drafts.get(id) || "";
@@ -112,12 +113,12 @@ create.onclick = () => {
   selectSession(null);
   input.focus();
 };
-closeButton.onclick = () => {
-  if (!confirm("关闭后将释放沙箱，对话会从列表移除。磁盘记录仍会保留。")) return;
+deleteButton.onclick = () => {
+  const id = activeId;
+  if (!confirm("确定永久删除当前对话吗？\n所有历史记录将被删除，且无法恢复。")) return;
   updateSessions(async () => {
-    await api(`/sessions/${activeId}`, { method: "DELETE" });
-    sessions = sessions.filter(item => item.session_id !== activeId);
-    drafts.delete(activeId);
+    await api(`/sessions/${id}?confirm=true`, { method: "DELETE" });
+    sessions = sessions.filter(item => item.session_id !== id);
     input.value = "";
     return sessions[0]?.session_id || null;
   });

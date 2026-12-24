@@ -57,11 +57,11 @@ def session_errors():
     try:
         yield
     except KeyError as exc:
-        raise HTTPException(404, "会话不存在或已关闭") from exc
+        raise HTTPException(404, "会话不存在") from exc
     except SessionHistoryError as exc:
         raise HTTPException(500, "无法读取会话记录，请检查 events.jsonl") from exc
     except SessionBusyError as exc:
-        raise HTTPException(409, "会话正在打开、执行任务或关闭中") from exc
+        raise HTTPException(409, "会话正在使用或清理中，请稍后重试") from exc
     except ModuleNotFoundError as exc:
         raise HTTPException(503, "请使用 --extra web --extra search 启动服务") from exc
     except ValueError as exc:
@@ -123,6 +123,11 @@ async def session_chat(session_id: str, message: Message, request: Request):
 
 
 @app.delete("/sessions/{session_id}", status_code=204)
-async def close_session(session_id: str, request: Request):
+async def delete_session(session_id: str, request: Request, confirm: bool = False):
+    if not confirm:
+        raise HTTPException(400, "请确认永久删除会话")
     with session_errors():
-        await request.app.state.manager.close(session_id)
+        try:
+            await request.app.state.manager.delete(session_id)
+        except OSError as exc:
+            raise HTTPException(500, "删除会话失败，请检查会话目录和文件权限") from exc

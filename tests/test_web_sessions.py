@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from contextlib import asynccontextmanager
 
 import pytest
@@ -105,12 +106,16 @@ async def test_session_routes(closed_agents):
         url = f"/sessions/{key}"
         assert (await client.get(url)).json()["messages"] == []
         body = {"content": "hello"}
+        delete_url = f"{url}?confirm=true"
         async with manager.get(key).trace.run_lock:
             assert (await client.get(url)).json()["busy"]
             assert (await client.post(f"{url}/chat", json=body)).status_code == 409
+            assert (await client.delete(delete_url)).status_code == 409
         assert (await client.post(f"{url}/chat", json=body)).json()["message"] == "first"
-        assert (await client.delete(url)).status_code == 204
-        assert (await client.get(url)).status_code == 200
+        assert (await client.delete(url)).status_code == 400
+        assert (await client.delete(delete_url)).status_code == 204
+        assert (await client.get(url)).status_code == 404
+        assert (await client.delete(delete_url)).status_code == 404
         assert (await client.get("/sessions/missing")).status_code == 404
         assert (await client.post("/sessions/missing/chat", json=body)).status_code == 404
 
@@ -159,10 +164,52 @@ async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
     await asyncio.wait_for(entered.wait(), timeout=2)
     with pytest.raises(sessions.SessionBusyError):
         await manager.run(key, "duplicate")
+    with pytest.raises(sessions.SessionBusyError):
+        await manager.delete(key)
     release.set()
     await first
     await manager.close_all()
     assert len(closed_agents) == 2
+
+
+async def test_delete_saved_session(closed_agents):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    directory = manager.get(key).trace.session_dir
+    await manager.run(key, "hello")
+    await manager.close(key)
+    other = await manager.create()
+    await manager.delete(key)
+    assert not directory.exists()
+    assert manager.list_sessions() == [other]
+    await manager.delete(other)
+    assert len(closed_agents) == 2
+
+
+async def test_delete_blocks_resume(closed_agents, monkeypatch):
+    manager = sessions.SessionManager()
+    key = await manager.create()
+    await manager.run(key, "hello")
+    entered, release = asyncio.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+    rmtree = sessions.shutil.rmtree
+
+    def slow_remove(directory):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(timeout=3)
+        rmtree(directory)
+
+    monkeypatch.setattr(sessions.shutil, "rmtree", slow_remove)
+    deletion = asyncio.create_task(manager.delete(key))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        with pytest.raises(sessions.SessionBusyError):
+            await manager.run(key, "resume")
+        with pytest.raises(sessions.SessionBusyError):
+            await manager.delete(key)
+    finally:
+        release.set()
+        await deletion
 
 
 async def test_unreadable_history_does_not_block_other_sessions(tmp_path, closed_agents):
@@ -178,6 +225,7 @@ async def test_unreadable_history_does_not_block_other_sessions(tmp_path, closed
         summaries = (await client.get("/sessions?details=true")).json()
         assert {s["session_id"] for s in summaries} == {good, bad.name}
         assert (await client.get(f"/sessions/{link.name}")).status_code == 404
+        assert (await client.delete(f"/sessions/{link.name}?confirm=true")).status_code == 404
         assert (await client.get(f"/sessions/{bad.name}")).status_code == 500
         response = await client.post(f"/sessions/{bad.name}/chat", json={"content": "continue"})
         assert response.status_code == 500
