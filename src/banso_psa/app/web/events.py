@@ -80,7 +80,7 @@ def serialize_history(history: tuple[Event, ...]) -> dict:
                 message.update(run_id=event.run_id, steps=active["steps"])
             messages.append(message)
             active = None
-    return {"messages": messages, "active_run": active, "last_run": last_run, "cursor": len(history)}
+    return {"messages": messages, "active_run": active, "last_run": last_run}
 
 
 def _frame(name: str, **data) -> str:
@@ -95,28 +95,28 @@ async def stream_events(manager: SessionManager, session_id: str, cursor: int) -
         while True:
             changed.clear()
             try:
-                history, busy = await manager.history(session_id)
+                snapshot = await manager.snapshot(session_id)
             except (KeyError, SessionHistoryError):
                 yield _frame("session_error", message=manager.error(session_id) or "Chat unavailable.")
                 return
-            if error := manager.error(session_id):
+            if error := snapshot.error:
                 yield _frame("session_error", message=error)
                 return
+            history = snapshot.history
             if cursor > len(history):
                 yield _frame("reset")
                 return
 
-            interruptible = manager.can_interrupt(session_id)
             for event in history[cursor:]:
                 data = serialize_event(event)
                 if data is not None:
                     yield _frame(event.type, run_id=event.run_id, **data)
 
             cursor = len(history)
-            if previous_state != (busy, interruptible):
-                yield _frame("session_state", busy=busy, interruptible=interruptible, cursor=cursor)
-                previous_state = (busy, interruptible)
-            if not busy:
+            if previous_state != snapshot.state:
+                yield _frame("session_state", **snapshot.public_state())
+                previous_state = snapshot.state
+            if snapshot.state == "idle":
                 return
             while not changed.is_set():
                 try:

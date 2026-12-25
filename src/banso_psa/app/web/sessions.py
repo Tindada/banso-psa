@@ -10,11 +10,12 @@ import time
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from banso_psa.app.presets import open_search_agent
 from banso_psa.core.agent import Agent
 from banso_psa.core.config import AgentConfig
-from banso_psa.core.models import Event, RunFinished, UserMessage
+from banso_psa.core.models import Event, RunFinished
 from banso_psa.core.trace import TraceSession
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,19 @@ class SessionHistoryError(RuntimeError):
     pass
 
 
+type SessionState = Literal["idle", "busy", "running", "stopping"]
+
+
+@dataclass(frozen=True)
+class SessionSnapshot:
+    history: tuple[Event, ...]
+    state: SessionState
+    error: str | None
+
+    def public_state(self) -> dict:
+        return {"state": self.state, "cursor": len(self.history)}
+
+
 @dataclass
 class WebSession:
     agent: Agent
@@ -40,8 +54,15 @@ class WebSession:
     stopping: bool = False
 
     @property
-    def busy(self) -> bool:
-        return self.task is not None or self.closing or self.trace.run_lock.locked()
+    def state(self) -> SessionState:
+        if self.stopping:
+            return "stopping"
+        locked = self.trace.run_lock.locked()
+        if self.task and locked and not self.closing:
+            return "running"
+        if self.task or self.closing or locked:
+            return "busy"
+        return "idle"
 
 
 class SessionManager:
@@ -100,9 +121,10 @@ class SessionManager:
             raise SessionHistoryError(session_id) from exc
 
     def list_sessions(self) -> list[str]:
-        saved = []
+        ids = list(reversed(self._sessions))
         if not self._root.is_dir():
-            return list(self._sessions)
+            return ids
+        saved = []
         for key in os.listdir(self._root):
             if key in self._sessions:
                 continue
@@ -111,15 +133,8 @@ class SessionManager:
             except (KeyError, OSError):
                 continue
             saved.append((modified, key))
-        # The Web client reverses this list to display new sessions first.
-        return [key for _, key in sorted(saved)] + list(self._sessions)
-
-    @staticmethod
-    def _save_title(trace: TraceSession, title: str) -> None:
-        try:
-            trace.update_metadata(title=title)
-        except (OSError, ValueError):
-            logger.exception("Failed to save title for session %s", trace.session_id)
+        ids.extend(key for _, key in sorted(saved, reverse=True))
+        return ids
 
     async def title(self, session_id: str) -> str:
         session = self._sessions.get(session_id)
@@ -129,31 +144,20 @@ class SessionManager:
         except (OSError, ValueError) as exc:
             raise SessionHistoryError(session_id) from exc
         title = metadata.get("title")
-        if isinstance(title, str):
-            return title
+        return title if isinstance(title, str) else ""
 
-        # Older sessions have only an event log. Loading it must not open an Agent.
-        trace, busy = await self._trace(session_id)
-        for event in trace.history:
-            if isinstance(event, UserMessage) and event.source == "user":
-                title = event.content[:TITLE_LENGTH]
-                if not busy:
-                    self._save_title(trace, title)
-                return title
-        return ""
-
-    async def _trace(self, session_id: str) -> tuple[TraceSession, bool]:
+    async def _trace(self, session_id: str) -> tuple[TraceSession, SessionState]:
         session = self._sessions.get(session_id)
         if session is None:
             trace = await asyncio.to_thread(self._load, session_id)
             session = self._sessions.get(session_id)
             if session is None:
-                return trace, session_id in self._reserved
-        return session.trace, session.busy
+                return trace, "busy" if session_id in self._reserved else "idle"
+        return session.trace, session.state
 
-    async def history(self, session_id: str) -> tuple[tuple[Event, ...], bool]:
-        trace, busy = await self._trace(session_id)
-        return trace.history, busy
+    async def snapshot(self, session_id: str) -> SessionSnapshot:
+        trace, state = await self._trace(session_id)
+        return SessionSnapshot(trace.history, state, self.error(session_id))
 
     async def _open(self, trace: TraceSession | None = None) -> WebSession:
         config = AgentConfig.from_env()
@@ -184,18 +188,13 @@ class SessionManager:
             self._reserved.remove(session_id)
             self._notify(session_id)
 
-    def can_interrupt(self, session_id: str) -> bool:
-        session = self._sessions.get(session_id)
-        return bool(session and session.task and not session.stopping and not session.closing
-                    and session.trace.run_lock.locked())
-
     def interrupt(self, session_id: str) -> bool:
         if session_id in self._reserved:
             raise SessionBusyError("Session is opening or being deleted")
         self.check_exists(session_id)
-        if not self.can_interrupt(session_id):
+        session = self._sessions.get(session_id)
+        if session is None or session.state != "running":
             return False
-        session = self._sessions[session_id]
         session.stopping = session.task.cancel()
         self._notify(session_id)
         return session.stopping
@@ -206,25 +205,30 @@ class SessionManager:
             with self._reserve(session_id):
                 trace = await asyncio.to_thread(self._load, session_id)
                 session = await self._open(trace)
-        if session.busy:
+        if session.state != "idle":
             raise SessionBusyError("Session is closing or busy")
 
         cursor = len(session.trace.history)
+        title = None
         if not cursor:
             # An empty log keeps the chat recoverable even if the first append fails.
             try:
                 session.trace.path.touch()
             except OSError as exc:
                 raise SessionHistoryError(session_id) from exc
+            title = message[:TITLE_LENGTH]
+            try:
+                session.trace.update_metadata(title=title)
+            except (OSError, ValueError):
+                logger.exception("Failed to save title for session %s", session_id)
         self._failed.discard(session_id)
-        title = message[:TITLE_LENGTH] if not cursor else None
-        task = asyncio.create_task(self._execute(session, message, title))
+        task = asyncio.create_task(self._execute(session, message))
         session.task = task
         # Enter Agent.run before accepting Stop. The task outlives the HTTP request.
         await asyncio.sleep(0)
         return cursor, title, task
 
-    async def _execute(self, session: WebSession, message: str, title: str | None) -> RunFinished | None:
+    async def _execute(self, session: WebSession, message: str) -> RunFinished | None:
         key = session.trace.session_id
         try:
             self._notify(key)
@@ -237,8 +241,6 @@ class SessionManager:
                 if not isinstance(result, RunFinished) or result.status != "interrupted":
                     raise
                 session.task.uncancel()
-            if title is not None:
-                self._save_title(session.trace, title)
             if session.stopping:
                 await self.close(key)
             return result

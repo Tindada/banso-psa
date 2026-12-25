@@ -76,13 +76,10 @@ async def create_session(request: Request):
 
 
 @app.get("/sessions")
-async def list_sessions(request: Request, details: bool = False):
+async def list_sessions(request: Request):
     manager = request.app.state.manager
-    ids = manager.list_sessions()
-    if not details:
-        return ids
     summaries = []
-    for session_id in ids:
+    for session_id in manager.list_sessions():
         try:
             title = await manager.title(session_id)
         except KeyError:
@@ -97,14 +94,8 @@ async def list_sessions(request: Request, details: bool = False):
 async def session_history(session_id: str, request: Request):
     manager = request.app.state.manager
     with session_errors():
-        history, busy = await manager.history(session_id)
-
-    return {
-        **serialize_history(history),
-        "error": manager.error(session_id),
-        "busy": busy,
-        "interruptible": manager.can_interrupt(session_id),
-    }
+        snapshot = await manager.snapshot(session_id)
+    return {**serialize_history(snapshot.history), **snapshot.public_state(), "error": snapshot.error}
 
 
 @app.post("/sessions/{session_id}/interrupt")

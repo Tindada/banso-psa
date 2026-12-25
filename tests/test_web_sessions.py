@@ -42,7 +42,7 @@ async def test_independent_conversations_and_cleanup(closed_agents):
     manager = sessions.SessionManager()
     a = await manager.create()
     b = await manager.create()
-    assert manager.list_sessions() == [a, b]
+    assert manager.list_sessions() == [b, a]
 
     first, second = manager.get(a), manager.get(b)
     assert (await run(manager, a, "hello")).final_answer == "first"
@@ -66,10 +66,10 @@ async def test_idle_session_cleanup(closed_agents):
     await run(manager, key, "hello")
     session = manager.get(key)
     session.idle_since -= 1800
-    await manager.history(key)
+    await manager.snapshot(key)
     await manager.close_idle(1800)
     assert closed_agents == [session.agent]
-    assert (await manager.history(key))[0] == session.trace.history
+    assert (await manager.snapshot(key)).history == session.trace.history
     await run(manager, key, "continue")
     assert manager.get(key).agent is not session.agent
     await manager.close_all()
@@ -114,7 +114,8 @@ async def test_session_routes(closed_agents):
         body = {"content": "a" * 31 + "🌍 extra"}
         delete_url = f"{url}?confirm=true"
         async with manager.get(key).trace.run_lock:
-            assert (await client.get(url)).json()["busy"]
+            snapshot = (await client.get(url)).json()
+            assert snapshot["state"] == "busy"
             assert (await client.post(f"{url}/chat", json=body)).status_code == 409
             assert (await client.delete(delete_url)).status_code == 409
         response = await client.post(f"{url}/chat", json=body)
@@ -198,14 +199,15 @@ async def test_interrupt_and_resume(closed_agents, monkeypatch):
         await asyncio.wait_for(entered.wait(), timeout=2)
         assert (await client.post(stop)).json()["accepted"]
         await asyncio.wait_for(stopping.wait(), timeout=2)
-        assert not (await client.get(url)).json()["interruptible"]
+        snapshot = (await client.get(url)).json()
+        assert snapshot["state"] == "stopping"
         assert not (await client.post(stop)).json()["accepted"]
         assert (await client.delete(f"{url}?confirm=true")).status_code == 409
         assert (await client.post(f"{url}/chat", json=body)).status_code == 409
         release.set()
         stream = await client.get(f"{url}/events")
         assert '"status": "interrupted"' in stream.text
-        assert '"busy": false' in stream.text
+        assert '"state": "idle"' in stream.text
         assert closed_agents == [session.agent]
         assert (await client.get(url)).json()["messages"][-1]["content"] == "Stopped"
         assert not (await client.post(stop)).json()["accepted"]
@@ -229,6 +231,7 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         response = await client.post(f"{url}/chat", json={"content": "hello"})
         assert response.status_code == 202
         await asyncio.wait_for(entered.wait(), timeout=2)
+        assert await manager.title(key) == "hello"
         reader = stream_events(manager, key, response.json()["cursor"])
         frame = await anext(reader)
         assert "event: run_started" in frame
@@ -236,7 +239,7 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         await reader.aclose()
         assert not manager._listeners
         snapshot = (await client.get(url)).json()
-        assert snapshot["interruptible"] and snapshot["active_run"]["started_at"] == started
+        assert snapshot["state"] == "running" and snapshot["active_run"]["started_at"] == started
         release.set()
         assert (await manager.get(key).task).status == "completed"
 
@@ -263,13 +266,17 @@ async def test_live_steps_and_replay(closed_agents, monkeypatch):
         await client.post(f"{url}/chat", json={"content": "question"})
         try:
             snapshot = (await client.get(url)).json()
-            assert snapshot["busy"] and snapshot["interruptible"]
+            assert snapshot["state"] == "running"
             assert (await client.post(f"{url}/chat", json={"content": "duplicate"})).status_code == 409
             assert (await client.delete(f"{url}?confirm=true")).status_code == 409
             await manager.close_idle(0)
             readers = [stream_events(manager, key, snapshot["cursor"]) for _ in range(2)]
             for reader in readers:
-                assert "event: session_state" in await anext(reader)
+                frame = await anext(reader)
+                assert "event: session_state" in frame
+                assert json.loads(frame.split("data: ")[1]) == {
+                    "state": snapshot["state"], "cursor": snapshot["cursor"],
+                }
             proceed.set()
             for reader in readers:
                 frame = await asyncio.wait_for(anext(reader), 2)
@@ -286,7 +293,8 @@ async def test_live_steps_and_replay(closed_agents, monkeypatch):
             # No repeated busy state between the tool step and the final answer.
             assert "event: run_finished" in await asyncio.wait_for(anext(reader), 2)
             state = json.loads((await anext(reader)).split("data: ")[1])
-            assert not state["busy"] and state["cursor"] == len(manager.get(key).trace.history)
+            assert state["state"] == "idle"
+            assert state["cursor"] == len(manager.get(key).trace.history)
             await reader.aclose()
         stream = await client.get(f"{url}/events", params={"after": current["cursor"]})
         assert "event: step" not in stream.text and stream.text.count("event: run_finished") == 1
@@ -318,25 +326,24 @@ async def test_trace_write_failure(closed_agents, monkeypatch, first_write):
         stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
         assert "event: session_error" in stream.text and "private" not in stream.text
         snapshot = (await client.get(url)).json()
-        assert not snapshot["busy"] and snapshot["error"]
+        assert snapshot["state"] == "idle" and snapshot["error"]
         assert key in manager.list_sessions()
         assert [m["content"] for m in snapshot["messages"]] == ([] if first_write else ["hello", "first"])
         assert (await run(manager, key, "continue")).status == "completed"
         assert not manager.error(key)
 
 
-async def test_title_backfill_without_reloading_history(closed_agents, monkeypatch):
+async def test_title_reads_only_metadata(closed_agents, monkeypatch):
     manager = sessions.SessionManager()
     key = await manager.create()
     trace = manager.get(key).trace
     await run(manager, key, "问" * 40)
     await run(manager, key, "second")
     await manager.close(key)
-    assert trace.read_metadata(trace.session_dir)["title"] == "问" * 32
-    (trace.session_dir / "metadata.json").unlink()
-    await manager.title(key)
     monkeypatch.setattr(manager, "_load", lambda _: pytest.fail("Unexpected history load"))
     assert await manager.title(key) == "问" * 32
+    (trace.session_dir / "metadata.json").unlink()
+    assert await manager.title(key) == ""
 
 
 async def test_resume_after_restart(closed_agents):
@@ -346,7 +353,7 @@ async def test_resume_after_restart(closed_agents):
 
     async with web_client() as (client, manager):
         url = f"/sessions/{key}"
-        assert (await client.get("/sessions?details=true")).json() == [{"session_id": key, "title": "hello"}]
+        assert (await client.get("/sessions")).json() == [{"session_id": key, "title": "hello"}]
         before = (await client.get(url)).json()["messages"]
         assert before == [
             {"role": "user", "content": "hello"},
@@ -449,8 +456,8 @@ async def test_unreadable_history_does_not_block_other_sessions(tmp_path, closed
     link.symlink_to(bad, target_is_directory=True)
     async with web_client() as (client, manager):
         good = await manager.create()
-        summaries = (await client.get("/sessions?details=true")).json()
-        assert {s["session_id"] for s in summaries} == {good, bad.name}
+        summaries = (await client.get("/sessions")).json()
+        assert [s["session_id"] for s in summaries] == [good, bad.name]
         assert (await client.get(f"/sessions/{link.name}")).status_code == 404
         assert (await client.delete(f"/sessions/{link.name}?confirm=true")).status_code == 404
         assert (await client.get(f"/sessions/{bad.name}")).status_code == 500

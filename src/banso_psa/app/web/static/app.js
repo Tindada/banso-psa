@@ -60,24 +60,25 @@ function mark(session, state, cursor) {
   if (changed) renderSidebar();
 }
 
-function setRunState(session, { busy, interruptible = false }) {
-  session.busy = busy;
-  session.interruptible = interruptible;
-  if (session === active) controls();
+function setRunState(session, state) {
+  session.state = state;
+  if (session !== active) return;
+  if (state === "stopping" || session.stop) live?.stop();
+  controls();
 }
 
 function controls() {
   input.disabled = loading;
   create.disabled = loading;
   const pending = loading || active?.posting || (active && active.cursor == null);
-  const interruptible = active?.interruptible && !pending;
-  const stopping = Boolean(active?.stop);
+  const state = active?.stop ? "stopping" : active?.state ?? "idle";
+  const interruptible = state === "running" && !pending;
   send.type = interruptible ? "button" : "submit";
-  send.textContent = stopping ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
+  send.textContent = state === "stopping" ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
   send.onclick = interruptible ? () => interruptSession(active) : null;
   send.title = interruptible ? "Stopping keeps your chat history and resets the Python sandbox." : "";
-  send.disabled = pending || stopping || (active?.busy && !interruptible);
-  deleteButton.disabled = !active || pending || stopping || active.busy;
+  send.disabled = pending || (state !== "idle" && !interruptible);
+  deleteButton.disabled = !active || pending || state !== "idle";
 }
 
 function addMessage(message) {
@@ -120,7 +121,7 @@ function settle(session, status) {
   watch(session);
   session.stop = null;
   if (session === active) disposeLive();
-  setRunState(session, { busy: false });
+  setRunState(session, "idle");
   const unread = session !== active && status && status !== "interrupted";
   const badge = status === "completed" ? "completed" : "failed";
   mark(session, unread ? badge : null);
@@ -157,24 +158,27 @@ async function sync(session, delay = 1000) {
     return;
   }
   if (session.watch !== current) return;
-  const run = data.active_run;
-  if (session !== active && !data.busy && !wasRunning) return;
+  const idle = data.state === "idle";
+  if (session !== active && idle && !wasRunning) return;
   // A finished run advances history. A restart drops an unfinished run instead.
-  const lost = !data.busy && wasRunning && data.cursor <= session.activity.cursor;
+  const lost = idle && wasRunning && data.cursor <= session.activity.cursor;
   if (session === active) {
     session.cursor = data.cursor;
-    notice.textContent = data.error || (lost ? "The previous task ended without a saved answer." : "");
-    intro.hidden = data.messages.length > 0 || data.busy;
-    disposeLive();
-    messages.replaceChildren();
-    data.messages.forEach(addMessage);
-    if (run) live = liveSteps(addMessage({ role: "assistant" }), run);
-    if (session.stop) live?.stop();
-    messages.scrollTop = messages.scrollHeight;
+    renderSnapshot(data, lost);
   }
-  if (!data.busy) return settle(session, data.error || lost ? "failed" : data.last_run?.status);
-  setRunState(session, data);
-  listen(session, data.cursor, run?.run_id, delay);
+  if (idle) return settle(session, data.error || lost ? "failed" : data.last_run?.status);
+  setRunState(session, data.state);
+  listen(session, data.cursor, data.active_run?.run_id, delay);
+}
+
+function renderSnapshot({ messages: history, active_run, state, error }, lost) {
+  notice.textContent = error || (lost ? "The previous task ended without a saved answer." : "");
+  intro.hidden = history.length > 0 || state !== "idle";
+  disposeLive();
+  messages.replaceChildren();
+  history.forEach(addMessage);
+  if (active_run) live = liveSteps(addMessage({ role: "assistant" }), active_run);
+  messages.scrollTop = messages.scrollHeight;
 }
 
 function listen(session, cursor, runId, delay = 1000) {
@@ -197,12 +201,12 @@ function listen(session, cursor, runId, delay = 1000) {
       return settle(session, "failed");
     }
     if (type === "session_state") {
-      if (!event.busy) {
+      if (event.state === "idle") {
         if (!status) return sync(session);
         if (visible) session.cursor = event.cursor;
         return settle(session, status);
       }
-      setRunState(session, event);
+      setRunState(session, event.state);
       return;
     }
     if (event.run_id !== runId) return sync(session);
@@ -212,7 +216,7 @@ function listen(session, cursor, runId, delay = 1000) {
     if (type === "run_finished") {
       status = event.status;
       if (visible) live.finish(event);
-      setRunState(session, { busy: true });
+      setRunState(session, "busy");
     }
     if (follow) messages.scrollTop = messages.scrollHeight;
   }, () => reconnect(session, delay));
@@ -317,7 +321,7 @@ form.addEventListener("submit", async event => {
       mark(session, "running", cursor);
       return sync(session);
     }
-    setRunState(session, { busy: true, interruptible: true });
+    setRunState(session, "running");
     listen(session, cursor);
   } catch (error) {
     await sync(session);
@@ -329,7 +333,7 @@ form.addEventListener("submit", async event => {
 });
 
 updateSessions(async () => {
-  sessions = (await api("/sessions?details=true")).reverse();
+  sessions = await api("/sessions");
   const saved = sessionStorage.getItem("activeId");
   const selected = saved === "" ? null : sessions.find(s => s.session_id === saved) || sessions[0] || null;
   const activity = new Map(JSON.parse(sessionStorage.getItem("activity") || "[]"));
