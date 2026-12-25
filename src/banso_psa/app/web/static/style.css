@@ -2,60 +2,75 @@
   --accent: #11695b;
   --muted: #586e68;
   --error: #a33e29;
+  --border: #dfe6e2;
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: #f7f8f5; color: #192e2b; font: 16px/1.7 system-ui, sans-serif; height: 100dvh; display: grid; grid-template: auto 1fr / 252px minmax(0, 1fr); }
-header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-header { border-bottom: 1px solid #dfe5df; grid-column: 1 / -1; background: white; padding: 14px 24px; }
-header b { display: flex; align-items: center; gap: 10px; }
-header svg { background: var(--accent); color: white; border-radius: 10px; padding: 6px; }
-small { color: var(--muted); font-size: 13px; }
-main { width: min(740px, 92%); margin: 0 auto; padding: 20px 0; min-height: 0; display: flex; flex-direction: column; }
-#intro { text-align: center; margin: auto 0 28px; }
-#intro b { color: var(--accent); letter-spacing: .12em; font-size: 13px; }
-h1 { font-size: clamp(26px, 5vw, 38px); margin: 6px 0; }
-article { margin-bottom: 28px; white-space: pre-wrap; overflow-wrap: anywhere; }
-article[data-author]::before { content: attr(data-author); display: block; font-size: 13px; font-weight: 650; margin-bottom: 6px; color: var(--accent); }
-article[data-role="user"] {
-  margin-left: auto;
-  text-align: right;
-  width: fit-content;
-  max-width: 88%;
-  background: #e3efea;
-  padding: 12px 20px;
-  border-radius: 18px 18px 4px 18px;
+body { margin: 0; height: 100dvh; display: flex; background: #fcfdfb; color: #192e2b; font: 16px/1.7 system-ui, sans-serif; }
+:where(svg:not([width])) { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.brand { background: var(--accent); color: white; width: 32px; height: 32px; border-radius: 10px; padding: 6px; }
+button { display: flex; align-items: center; justify-content: center; flex: none; background: transparent; color: inherit; font: inherit; border: 0; border-radius: 10px; padding: 9px; cursor: pointer; }
+button:hover { background: #192e2b0b; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); }
+
+#sidebar { position: static; margin: 0; padding: 0; width: min(256px, 86vw); max-height: none; height: 100%; border: 0; border-right: 1px solid var(--border); color: inherit; background: #f2f5f2; flex: none; }
+#sidebar:modal { position: fixed; }
+#sidebar::backdrop { background: #132c2840; }
+aside { display: flex; flex-direction: column; height: 100%; padding: 18px 12px; }
+header, #create { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+header { padding-left: 8px; letter-spacing: -.02em; }
+#close { margin-left: auto; color: var(--muted); }
+#open { position: absolute; top: 10px; left: 12px; color: var(--muted); }
+body:has(#sidebar[open]) #open { display: none; }
+#create { margin: 22px 0 16px; background: white; border: 1px solid var(--border); color: var(--accent); font-size: 14px; justify-content: start; padding-left: 12px; }
+#create:hover { border-color: #a8c5bb; }
+nav { overflow-y: auto; font-size: 14px; }
+nav div { display: flex; align-items: center; border-radius: 10px; margin-bottom: 3px; }
+nav div:hover { background: #e8eeea; }
+nav div:has([aria-current=true]) { background: #dcece5; color: var(--accent); font-weight: 600; }
+nav button:first-child { display: block; min-width: 0; flex: 1; text-align: left; padding: 10px 0 10px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: transparent; }
+nav button:last-child { font-size: 11px; color: var(--muted); width: 36px; height: 36px; }
+@media (hover: hover) {
+  nav div:not(:hover, :focus-within) [aria-current=false] + button { opacity: 0; }
 }
-form { background: white; border: 1px solid #d6e0db; border-radius: 20px; padding: 16px; box-shadow: 0 8px 30px #183c3109; flex: none; margin: 10px 0 auto; }
-form:focus-within { border-color: #479888; }
-textarea { width: 100%; font: inherit; color: inherit; border: 0; outline: none; resize: vertical; max-height: 24dvh; }
-button { flex: none; background: var(--accent); color: white; font: inherit; padding: 8px 20px; border: 0; border-radius: 12px; cursor: pointer; }
-button:hover { background: #084c42; }
-form button[type="button"] { background: var(--error); }
-form button[type="button"]:hover { background: #842e1d; }
-button:disabled { opacity: .65; cursor: wait; }
-aside { padding: 22px 14px; background: #edf1ec; border-right: 1px solid #dfe5df; overflow: auto; }
-#create { width: 100%; }
-aside small { display: block; margin: 24px 10px 8px; }
-nav button { display: block; width: 100%; text-align: left; padding: 10px; font-size: 14px; color: inherit; background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-nav button:hover { background: #e0e8e2; }
-nav [aria-current=true] { background: white; color: var(--accent); font-weight: 600; box-shadow: 0 1px 4px #1431270d; }
-#delete { color: var(--muted); font-size: 13px; background: transparent; padding: 5px 10px; }
-#delete:hover { background: #fae6de; color: #953b22; }
-#messages { flex: 1; overflow: auto; padding: 0 8px; }
-#intro:not([hidden]) + #messages { flex: none; }
-#notice { color: #953b22; font-size: 14px; }
 nav button[data-state]::before { margin-right: 7px; font-weight: 650; }
 nav button[data-state="running"]::before { content: "◌"; color: var(--accent); }
 nav button[data-state="completed"]::before { content: "✓"; color: var(--accent); }
 nav button[data-state="failed"]::before { content: "×"; color: var(--error); }
-@media (max-width: 720px) {
-  body { grid-template: auto auto 1fr / minmax(0, 1fr); }
-  header { padding: 10px; }
-  aside, nav { display: flex; gap: 6px; }
-  aside { padding: 8px; }
-  aside small { display: none; }
-  nav { overflow-x: auto; }
-  nav button, #create { width: auto; max-width: 160px; padding: 8px; font-size: 14px; }
-  main { padding: 10px 0; }
+#actions { inset: auto; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 5px 20px #19383118; }
+#delete { font-size: 14px; color: var(--error); padding: 8px 18px; }
+#delete:hover { background: #fcf0ec; }
+
+main { flex: 1; min-width: 0; padding-bottom: 28px; display: flex; flex-direction: column; align-items: center; }
+main > :not(#messages) { width: min(720px, 100% - 32px); }
+#intro { text-align: center; margin: auto 0 20px; font-size: clamp(26px, 4vw, 34px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
+#messages {
+  width: 100%;
+  flex: 1;
+  overflow: auto;
+  padding: 28px max(20px, (100% - 708px) / 2) 0;
+  scrollbar-width: thin;
+  scrollbar-color: #bdcbc5 transparent;
+}
+#messages:hover { scrollbar-color: #95aaa2 transparent; }
+#intro:not([hidden]) + #messages { display: none; }
+#notice { color: var(--error); font-size: 14px; }
+article { margin-bottom: 30px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.author { font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+article[data-role="user"] { margin-left: auto; width: fit-content; max-width: 86%; background: #e6f1eb; padding: 10px 17px; border-radius: 18px 18px 5px 18px; }
+
+form { display: flex; align-items: end; gap: 12px; background: white; border: 1px solid #d1ded8; border-radius: 25px; padding: 10px 10px 10px 20px; box-shadow: 0 4px 18px #183c310a; flex: none; margin: 10px 0 auto; }
+form:focus-within { border-color: #479888; box-shadow: 0 0 0 3px #11695b0c; }
+textarea { flex: 1; min-width: 0; font: inherit; line-height: 24px; padding: 8px 0; color: inherit; border: 0; outline: none; resize: none; max-height: 24dvh; }
+textarea::placeholder { color: #687b75; }
+form button { background: var(--accent); color: white; border-radius: 50%; width: 40px; height: 40px; }
+form button:hover { background: #084c42; }
+form button[type="button"] { background: var(--error); }
+form button[type="button"] svg { display: none; }
+form button[type="button"]::before { content: ""; background: currentColor; width: 13px; height: 13px; border-radius: 2px; }
+@media (max-width: 850px) {
+  main { padding: 56px 0 18px; }
+  #sidebar[open]:not(:modal) + main { padding-top: 18px; }
+  #messages { padding-top: 0; }
 }

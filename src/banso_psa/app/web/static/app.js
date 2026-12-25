@@ -8,6 +8,9 @@ const send = form.querySelector("button");
 const messages = document.querySelector("#messages");
 const nav = document.querySelector("nav");
 const create = document.querySelector("#create");
+const sidebar = document.querySelector("#sidebar");
+const mobile = matchMedia("(max-width: 720px)");
+const actions = document.querySelector("#actions");
 const deleteButton = document.querySelector("#delete");
 const notice = document.querySelector("#notice");
 const intro = document.querySelector("#intro");
@@ -30,7 +33,21 @@ async function api(path, options) {
   return data;
 }
 
+function resetSidebar() {
+  sidebar.close();
+  if (!mobile.matches) sidebar.open = true;
+}
+
+document.querySelector("#open").onclick = () => mobile.matches ? sidebar.showModal() : sidebar.show();
+document.querySelector("#close").onclick = () => sidebar.close();
+sidebar.onclick = event => {
+  if (event.target === sidebar) sidebar.close();
+};
+mobile.onchange = resetSidebar;
+resetSidebar();
+
 function renderSidebar() {
+  actions.hidePopover();
   nav.replaceChildren();
   for (const session of sessions) {
     const id = session.session_id;
@@ -46,7 +63,22 @@ function renderSidebar() {
     }
     button.setAttribute("aria-current", session === active);
     button.onclick = () => selectSession(session);
-    nav.append(button);
+    const more = document.createElement("button");
+    more.textContent = "•••";
+    more.setAttribute("aria-label", "Actions for " + title);
+    more.popoverTargetElement = actions;
+    more.onclick = () => {
+      const rect = more.getBoundingClientRect();
+      actions.style.right = innerWidth - rect.right + "px";
+      actions.style.top = Math.min(rect.bottom, innerHeight - 64) + "px";
+      deleteButton.disabled = session === active
+        ? session.cursor == null || session.posting || session.state !== "idle"
+        : state === "running";
+      deleteButton.onclick = () => deleteSession(session);
+    };
+    const row = document.createElement("div");
+    row.append(button, more);
+    nav.append(row);
   }
 }
 
@@ -73,22 +105,28 @@ function controls() {
   const pending = loading || active?.posting || (active && active.cursor == null);
   const state = active?.stop ? "stopping" : active?.state ?? "idle";
   const interruptible = state === "running" && !pending;
-  send.type = interruptible ? "button" : "submit";
-  send.textContent = state === "stopping" ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
+  const stopping = state === "stopping";
+  const label = stopping ? "Stopping…" : interruptible ? "Stop" : "Send";
+  send.type = interruptible || stopping ? "button" : "submit";
+  send.setAttribute("aria-label", label);
   send.onclick = interruptible ? () => interruptSession(active) : null;
-  send.title = interruptible ? "Stopping keeps your chat history and resets the Python sandbox." : "";
+  send.title = interruptible ? "Stop and reset the Python sandbox" : label;
   send.disabled = pending || (state !== "idle" && !interruptible);
-  deleteButton.disabled = !active || pending || state !== "idle";
 }
 
 function addMessage(message) {
   const { role, content } = message;
   const item = document.createElement("article");
   item.dataset.role = role;
-  if (role !== "user") item.dataset.author = "Banso";
+  if (role !== "user") {
+    const author = document.createElement("div");
+    author.className = "author";
+    author.textContent = "Banso";
+    item.append(author);
+  }
   if (role === "assistant" && content != null) {
     item.append(renderSteps(message), renderMarkdown(content));
-  } else item.textContent = content ?? "";
+  } else if (content) item.append(content);
   messages.append(item);
   return item;
 }
@@ -98,13 +136,23 @@ function disposeLive() {
   live = null;
 }
 
+function resizeInput() {
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";
+}
+input.oninput = resizeInput;
+window.addEventListener("resize", resizeInput);
+sidebar.ontoggle = resizeInput;
+
 function showSession(session) {
+  if (mobile.matches) sidebar.close();
   if (active) active.draft = input.value;
   else newDraft = input.value;
   active = session;
   disposeLive();
   sessionStorage.setItem("activeId", session?.session_id || "");
   input.value = session ? session.draft || "" : newDraft;
+  resizeInput();
   notice.textContent = "";
   messages.replaceChildren();
   intro.hidden = Boolean(session);
@@ -267,18 +315,19 @@ create.onclick = () => {
   showSession(null);
   input.focus();
 };
-deleteButton.onclick = () => {
-  const session = active;
-  if (!confirm("Permanently delete this chat?\nAll messages in this chat will be deleted. This cannot be undone.")) return;
+function deleteSession(session) {
+  actions.hidePopover();
+  const title = session.title || "New chat";
+  if (!confirm(`Permanently delete “${title}”?\nAll messages in this chat will be deleted. This cannot be undone.`)) return;
   updateSessions(async () => {
     await api(`/sessions/${session.session_id}?confirm=true`, { method: "DELETE" });
     watch(session);
     sessions = sessions.filter(item => item !== session);
     mark(session, null);
-    input.value = "";
-    selectSession(sessions[0] || null);
+    if (session === active) selectSession(sessions[0] || null);
+    else renderSidebar();
   });
-};
+}
 
 input.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -299,6 +348,7 @@ form.addEventListener("submit", async event => {
   session.posting = true;
   mark(session, "running");
   input.value = "";
+  resizeInput();
   notice.textContent = "";
   intro.hidden = true;
   addMessage({ role: "user", content });

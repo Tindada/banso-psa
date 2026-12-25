@@ -16,15 +16,15 @@
   white-space: normal;
   margin-bottom: 12px;
   font-size: 14px;
-  color: #48645c;
+  color: var(--muted);
 }
 .steps summary {
   cursor: pointer;
   padding: 4px 0;
-  color: var(--accent);
+  color: inherit;
 }
 .steps summary:hover { color: #084c42; }
-.steps > summary { font-weight: 600; }
+.steps > summary { font-weight: 500; }
 .step { margin-left: 14px; }
 .step > summary { padding: 2px 0; white-space: nowrap; }
 article > time { display: block; font-size: 14px; color: var(--muted); }
