@@ -200,7 +200,7 @@ class SessionManager:
         self._notify(session_id)
         return session.stopping
 
-    async def start(self, session_id: str, message: str) -> tuple[int, asyncio.Task]:
+    async def start(self, session_id: str, message: str) -> tuple[int, str | None, asyncio.Task]:
         session = self._sessions.get(session_id)
         if session is None:
             with self._reserve(session_id):
@@ -217,13 +217,14 @@ class SessionManager:
             except OSError as exc:
                 raise SessionHistoryError(session_id) from exc
         self._failed.discard(session_id)
-        task = asyncio.create_task(self._execute(session, message, first_run=cursor == 0))
+        title = message[:TITLE_LENGTH] if not cursor else None
+        task = asyncio.create_task(self._execute(session, message, title))
         session.task = task
         # Enter Agent.run before accepting Stop. The task outlives the HTTP request.
         await asyncio.sleep(0)
-        return cursor, task
+        return cursor, title, task
 
-    async def _execute(self, session: WebSession, message: str, *, first_run: bool) -> RunFinished | None:
+    async def _execute(self, session: WebSession, message: str, title: str | None) -> RunFinished | None:
         key = session.trace.session_id
         try:
             self._notify(key)
@@ -236,8 +237,8 @@ class SessionManager:
                 if not isinstance(result, RunFinished) or result.status != "interrupted":
                     raise
                 session.task.uncancel()
-            if first_run:
-                self._save_title(session.trace, message[:TITLE_LENGTH])
+            if title is not None:
+                self._save_title(session.trace, title)
             if session.stopping:
                 await self.close(key)
             return result

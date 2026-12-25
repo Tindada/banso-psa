@@ -1,6 +1,6 @@
-import { renderMarkdown } from "./markdown.js";
+import { renderMarkdown } from "./markdown.js?v=2";
 import { retry, subscribe, watch } from "./events.js?v=2";
-import { liveSteps, renderSteps } from "./steps.js?v=5";
+import { liveSteps, renderSteps } from "./steps.js?v=7";
 
 const form = document.querySelector("form");
 const input = document.querySelector("textarea");
@@ -36,7 +36,7 @@ function renderSidebar() {
     const id = session.session_id;
     const button = document.createElement("button");
     const title = session.title || "New chat · " + id.slice(0, 5);
-    const state = session.state;
+    const state = session.activity?.state;
     button.textContent = title;
     button.title = title + " · " + id.slice(0, 8);
     if (state) {
@@ -50,12 +50,12 @@ function renderSidebar() {
   }
 }
 
+// Sidebar activity survives reloads. Only the server can confirm whether a run is still busy.
 function mark(session, state, cursor) {
-  const changed = (session.state ?? null) !== state;
-  if (!changed && session.cursor === cursor) return;
-  session.state = state;
-  session.cursor = cursor;
-  const saved = sessions.filter(s => s.state).map(s => [s.session_id, { state: s.state, cursor: s.cursor }]);
+  const changed = (session.activity?.state ?? null) !== state;
+  if (!changed && session.activity?.cursor === cursor) return;
+  session.activity = state ? { state, cursor } : null;
+  const saved = sessions.filter(s => s.activity).map(s => [s.session_id, s.activity]);
   sessionStorage.setItem("activity", JSON.stringify(saved));
   if (changed) renderSidebar();
 }
@@ -67,17 +67,17 @@ function setRunState(session, { busy, interruptible = false }) {
 }
 
 function controls() {
-  const busy = active?.posting || active?.busy;
-  const interruptible = active?.interruptible && !active.posting;
-  const stoppingNow = Boolean(active?.stop);
-  send.type = interruptible ? "button" : "submit";
-  send.textContent = stoppingNow ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
-  send.onclick = interruptible ? () => interruptSession(active) : null;
-  send.title = interruptible ? "Stopping keeps your chat history and resets the Python sandbox." : "";
   input.disabled = loading;
   create.disabled = loading;
-  send.disabled = loading || stoppingNow || (busy && !interruptible);
-  deleteButton.disabled = !active || loading || stoppingNow || busy;
+  const pending = loading || active?.posting || (active && active.cursor == null);
+  const interruptible = active?.interruptible && !pending;
+  const stopping = Boolean(active?.stop);
+  send.type = interruptible ? "button" : "submit";
+  send.textContent = stopping ? "Stopping…" : interruptible ? "Stop ■" : "Send ↑";
+  send.onclick = interruptible ? () => interruptSession(active) : null;
+  send.title = interruptible ? "Stopping keeps your chat history and resets the Python sandbox." : "";
+  send.disabled = pending || stopping || (active?.busy && !interruptible);
+  deleteButton.disabled = !active || pending || stopping || active.busy;
 }
 
 function addMessage(message) {
@@ -86,21 +86,22 @@ function addMessage(message) {
   item.dataset.role = role;
   if (role !== "user") item.dataset.author = "Banso";
   if (role === "assistant" && content != null) {
-    item.append(renderSteps(message));
-    const answer = document.createElement("div");
-    renderMarkdown(answer, content);
-    item.append(answer);
+    item.append(renderSteps(message), renderMarkdown(content));
   } else item.textContent = content ?? "";
   messages.append(item);
   return item;
+}
+
+function disposeLive() {
+  live?.dispose();
+  live = null;
 }
 
 function showSession(session) {
   if (active) active.draft = input.value;
   else newDraft = input.value;
   active = session;
-  live?.dispose();
-  live = null;
+  disposeLive();
   sessionStorage.setItem("activeId", session?.session_id || "");
   input.value = session ? session.draft || "" : newDraft;
   notice.textContent = "";
@@ -118,49 +119,56 @@ function selectSession(session) {
 function settle(session, status) {
   watch(session);
   session.stop = null;
-  if (session === active) live = null;
+  if (session === active) disposeLive();
   setRunState(session, { busy: false });
   const unread = session !== active && status && status !== "interrupted";
   const badge = status === "completed" ? "completed" : "failed";
   mark(session, unread ? badge : null);
 }
 
+function beginSync(session) {
+  // Only a successful snapshot restores the cursor and enables chat actions.
+  session.cursor = null;
+  if (session === active) controls();
+}
+
 function reconnect(session, delay) {
   if (session === active) notice.textContent = "Connection lost. Reconnecting…";
-  setRunState(session, { busy: true });
+  beginSync(session);
   retry(session, sync, delay);
 }
 
 async function sync(session, delay = 1000) {
   const current = watch(session);
-  setRunState(session, { busy: true });
+  const wasRunning = session.activity?.state === "running";
+  beginSync(session);
   let data;
   try {
     data = await api(`/sessions/${session.session_id}`);
   } catch (error) {
     if (session.watch !== current) return;
-    if ((!error.status || error.status >= 502) && session.state === "running") {
-      return reconnect(session, delay);
-    }
+    if (wasRunning && (!error.status || error.status >= 502)) return reconnect(session, delay);
+    if (session !== active && wasRunning) mark(session, "failed");
     if (session === active) {
-      live?.fail();
+      live?.fail("Sync failed");
+      disposeLive();
       notice.textContent = error.message;
     }
-    if (session.state === "running") mark(session, "failed");
     return;
   }
   if (session.watch !== current) return;
   const run = data.active_run;
-  if (session !== active && !data.busy && session.state !== "running") return;
+  if (session !== active && !data.busy && !wasRunning) return;
   // A finished run advances history. A restart drops an unfinished run instead.
-  const lost = !data.busy && session.state === "running" && data.cursor <= session.cursor;
+  const lost = !data.busy && wasRunning && data.cursor <= session.activity.cursor;
   if (session === active) {
+    session.cursor = data.cursor;
     notice.textContent = data.error || (lost ? "The previous task ended without a saved answer." : "");
     intro.hidden = data.messages.length > 0 || data.busy;
-    live?.dispose();
+    disposeLive();
     messages.replaceChildren();
     data.messages.forEach(addMessage);
-    live = run ? liveSteps(addMessage({ role: "assistant" }), run) : null;
+    if (run) live = liveSteps(addMessage({ role: "assistant" }), run);
     if (session.stop) live?.stop();
     messages.scrollTop = messages.scrollHeight;
   }
@@ -189,7 +197,11 @@ function listen(session, cursor, runId, delay = 1000) {
       return settle(session, "failed");
     }
     if (type === "session_state") {
-      if (!event.busy) return status ? settle(session, status) : sync(session);
+      if (!event.busy) {
+        if (!status) return sync(session);
+        if (visible) session.cursor = event.cursor;
+        return settle(session, status);
+      }
       setRunState(session, event);
       return;
     }
@@ -226,6 +238,7 @@ async function interruptSession(session) {
 
 async function newSession() {
   const session = await api("/sessions", { method: "POST" });
+  session.cursor = 0;
   sessions.unshift(session);
   input.value = "";
   showSession(session);
@@ -279,7 +292,6 @@ form.addEventListener("submit", async event => {
     if (!active) return;
   }
   const session = active;
-  if (!session.title) session.title = content.slice(0, 32);
   session.posting = true;
   mark(session, "running");
   input.value = "";
@@ -291,12 +303,20 @@ form.addEventListener("submit", async event => {
   controls();
 
   try {
-    const { cursor } = await api(`/sessions/${session.session_id}/chat`, {
+    const { cursor, title } = await api(`/sessions/${session.session_id}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content })
     });
-    if (session === active && !live) return sync(session);
+    if (title) {
+      session.title = title;
+      renderSidebar();
+    }
+    // Another tab may have advanced the history since we last rendered it.
+    if (session === active && (!live || session.cursor !== cursor)) {
+      mark(session, "running", cursor);
+      return sync(session);
+    }
     setRunState(session, { busy: true, interruptible: true });
     listen(session, cursor);
   } catch (error) {
@@ -314,11 +334,8 @@ updateSessions(async () => {
   const selected = saved === "" ? null : sessions.find(s => s.session_id === saved) || sessions[0] || null;
   const activity = new Map(JSON.parse(sessionStorage.getItem("activity") || "[]"));
   for (const session of sessions) {
-    const info = activity.get(session.session_id);
-    if (!info) continue;
-    session.state = info.state;
-    session.cursor = info.cursor;
-    if (session.state === "running" && session !== selected) sync(session);
+    session.activity = activity.get(session.session_id);
+    if (session.activity?.state === "running" && session !== selected) sync(session);
   }
   selectSession(selected);
 });

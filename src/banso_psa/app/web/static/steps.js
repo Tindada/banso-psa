@@ -1,4 +1,4 @@
-import { renderMarkdown } from "./markdown.js";
+import { renderMarkdown } from "./markdown.js?v=2";
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -73,11 +73,7 @@ function stepView(step) {
 function stepBody(step) {
   const section = element("section");
   section.append(element("time", "Step duration · " + elapsed(step.latency_ms / 1000)));
-  if (step.content) {
-    const explanation = element("div");
-    renderMarkdown(explanation, step.content);
-    section.append(explanation);
-  }
+  if (step.content) section.append(renderMarkdown(step.content));
   for (const tool of step.tools) {
     const status = tool.ok == null ? "Incomplete" : tool.ok ? "Success" : "Failed";
     const title = element("strong", toolName(tool) + " · " + status);
@@ -157,13 +153,11 @@ export function liveSteps(article, { steps = [], started_at } = {}) {
         details.open = false;
         status.textContent = stepLabel(count, result.duration_s);
       } else status.replaceWith(renderSteps(result));
-      const answer = element("div");
-      renderMarkdown(answer, result.final_answer);
-      article.append(answer);
+      article.append(renderMarkdown(result.final_answer));
     },
-    fail() {
+    fail(label = "Failed") {
       dispose();
-      if (count) action.replaceWith("Failed");
+      if (count) action.replaceWith(label);
       else status.remove();
     },
     stop() {

@@ -116,8 +116,8 @@ async def interrupt_session(session_id: str, request: Request):
 @app.post("/sessions/{session_id}/chat", status_code=202)
 async def session_chat(session_id: str, message: Message, request: Request):
     with session_errors():
-        cursor, _ = await request.app.state.manager.start(session_id, message.content)
-    return {"cursor": cursor}
+        cursor, title, _ = await request.app.state.manager.start(session_id, message.content)
+    return {"cursor": cursor, "title": title}
 
 
 @app.get("/sessions/{session_id}/events")

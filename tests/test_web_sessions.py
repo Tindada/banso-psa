@@ -34,7 +34,7 @@ def closed_agents(monkeypatch, tmp_path):
 
 
 async def run(manager, key, message):
-    _, task = await manager.start(key, message)
+    _, _, task = await manager.start(key, message)
     return await task
 
 
@@ -111,14 +111,14 @@ async def test_session_routes(closed_agents):
         key = (await client.post("/sessions")).json()["session_id"]
         url = f"/sessions/{key}"
         assert (await client.get(url)).json()["messages"] == []
-        body = {"content": "hello"}
+        body = {"content": "a" * 31 + "🌍 extra"}
         delete_url = f"{url}?confirm=true"
         async with manager.get(key).trace.run_lock:
             assert (await client.get(url)).json()["busy"]
             assert (await client.post(f"{url}/chat", json=body)).status_code == 409
             assert (await client.delete(delete_url)).status_code == 409
         response = await client.post(f"{url}/chat", json=body)
-        assert response.status_code == 202 and response.json() == {"cursor": 0}
+        assert response.status_code == 202 and response.json() == {"cursor": 0, "title": "a" * 31 + "🌍"}
         stream = await client.get(f"{url}/events?after=0")
         assert stream.headers["content-type"].startswith("text/event-stream")
         assert "event: run_started" in stream.text
@@ -285,7 +285,8 @@ async def test_live_steps_and_replay(closed_agents, monkeypatch):
         for reader in readers:
             # No repeated busy state between the tool step and the final answer.
             assert "event: run_finished" in await asyncio.wait_for(anext(reader), 2)
-            assert '"busy": false' in await anext(reader)
+            state = json.loads((await anext(reader)).split("data: ")[1])
+            assert not state["busy"] and state["cursor"] == len(manager.get(key).trace.history)
             await reader.aclose()
         stream = await client.get(f"{url}/events", params={"after": current["cursor"]})
         assert "event: step" not in stream.text and stream.text.count("event: run_finished") == 1
@@ -355,6 +356,7 @@ async def test_resume_after_restart(closed_agents):
             manager.get(key)
 
         response = await client.post(f"{url}/chat", json={"content": "continue"})
+        assert response.json()["title"] is None
         stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
         assert stream.text.count("event: run_started") == 1 and "reset" not in stream.text
         history = manager.get(key).trace.history

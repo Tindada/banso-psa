@@ -64,8 +64,9 @@ md.renderer.rules.math = (tokens, index) => {
   }
 };
 
-export function renderMarkdown(element, text) {
-  element.classList.add("markdown");
+export function renderMarkdown(text) {
+  const element = document.createElement("div");
+  element.className = "markdown";
   element.innerHTML = md.render(text);
   for (const link of element.querySelectorAll("a[href]")) {
     if (link.origin !== location.origin) {
@@ -73,4 +74,5 @@ export function renderMarkdown(element, text) {
       link.rel = "noopener noreferrer";
     }
   }
+  return element;
 }
