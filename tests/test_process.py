@@ -1,11 +1,26 @@
 import asyncio
+import logging
 import multiprocessing
 import os
 import time
+import warnings
 
 import pytest
 
 from banso_psa.core.plugins.code.process import run_isolated
+
+
+def _noisy_parser():
+    logger = logging.getLogger(__name__)
+    logger.warning("parser warning")
+    logger.error("recoverable parser error")
+    warnings.warn("parser user warning")
+    return "parsed"
+
+
+async def test_worker_silences_parser_diagnostics(capfd):
+    assert await run_isolated(_noisy_parser, timeout=5) == "parsed"
+    assert capfd.readouterr().err == ""
 
 
 async def test_process_result_and_errors():

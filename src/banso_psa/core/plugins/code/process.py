@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import multiprocessing
 from collections.abc import Callable
 from multiprocessing.connection import Connection
@@ -11,6 +12,9 @@ _ERRORS = {cls.__name__: cls for cls in (ValueError, TypeError, TimeoutError, Ru
 
 
 def _worker(pipe: Connection, func: Callable, limit: int | None) -> None:
+    # Silence parser diagnostics only in this worker. Exceptions still travel over the pipe.
+    logging.basicConfig(handlers=[logging.NullHandler()], force=True)
+    logging.captureWarnings(True)
     with pipe:
         try:
             result = func(*pipe.recv())
