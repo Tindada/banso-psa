@@ -7,8 +7,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from banso_psa.app.web.events import serialize_history
 from banso_psa.app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
-from banso_psa.core.models import RunFinished, UserMessage
 
 STATIC_DIR = Path(__file__).with_name("static")
 IDLE_TIMEOUT = 30 * 60
@@ -99,18 +99,11 @@ async def session_history(session_id: str, request: Request):
     with session_errors():
         history, busy = await manager.history(session_id)
 
-    messages = []
-    for event in history:
-        if isinstance(event, UserMessage) and event.source == "user":
-            messages.append({"role": "user", "content": event.content})
-        elif isinstance(event, RunFinished):
-            text = event.final_answer or "The agent returned no text."
-            if event.status == "interrupted":
-                text = "Stopped"
-            elif event.status != "completed":
-                text = f"Task incomplete ({event.status}). Check the logs in runs/web."
-            messages.append({"role": "assistant", "content": text})
-    return {"messages": messages, "busy": busy, "interruptible": manager.can_interrupt(session_id)}
+    return {
+        "messages": serialize_history(history),
+        "busy": busy,
+        "interruptible": manager.can_interrupt(session_id),
+    }
 
 
 @app.post("/sessions/{session_id}/interrupt")

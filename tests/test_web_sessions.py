@@ -7,7 +7,7 @@ import pytest
 from banso_psa.app.web import sessions
 from banso_psa.core.agent import Agent
 from banso_psa.core.executor import Executor
-from banso_psa.core.models import LLMResponse, UserMessage
+from banso_psa.core.models import LLMResponse, RunFinished, RunStarted, StepRecord, ToolCall, ToolResult, UserMessage
 from tests.fakes import FakeLLM
 
 
@@ -118,6 +118,47 @@ async def test_session_routes(closed_agents):
         assert (await client.delete(delete_url)).status_code == 404
         assert (await client.get("/sessions/missing")).status_code == 404
         assert (await client.post("/sessions/missing/chat", json=body)).status_code == 404
+
+
+async def test_saved_execution_history(closed_agents):
+    async with web_client() as (client, manager):
+        key = await manager.create()
+        trace = manager.get(key).trace
+        searches = [
+            {"name": "search", "args": {"query": query}, "ok": True, "duration_ms": 25, "result_length": 3}
+            for query in ("first", "second")
+        ]
+        for run, status in [("a", "completed"), ("b", "interrupted")]:
+            trace.append(UserMessage(run_id=run, content="private", source="app"))
+            trace.append(UserMessage(run_id=run, content=run))
+            trace.append(RunStarted(run_id=run, model="fake"))
+            trace.append(StepRecord(
+                run_id=run, step=1, assistant_content="Searching", reasoning_content="private",
+                tool_calls=(
+                    ToolCall(id="1", name="exec", arguments={"code": "print(1)"}),
+                    ToolCall(id="2", name="exec", arguments={"code": "print(2)"}),
+                ),
+                tool_results=(
+                    ToolResult(tool_call_id="1", name="exec", ok=True, content="1",
+                               meta={"sdk_calls": searches, "private": True}),
+                    ToolResult(tool_call_id="2", name="exec", ok=False, content="error"),
+                ) if run == "a" else (),
+            ))
+            if run == "a":
+                trace.append(StepRecord(run_id=run, step=2, assistant_content="raw reply"))
+            trace.append(RunFinished(run_id=run, status=status, duration_s=2.5,
+                                     final_answer="answer" if run == "a" else None))
+        await manager.close(key)
+        response = await client.get(f"/sessions/{key}")
+        assert "private" not in response.text and "raw reply" not in response.text
+        messages = response.json()["messages"]
+        assert [m["content"] for m in messages] == ["a", "answer", "b", "Stopped"]
+        step, = messages[1]["steps"]
+        assert step["content"] == "Searching"
+        first, second = step["tools"]
+        assert first["sdk_calls"] == searches and first["output"] == "1"
+        assert second["code"] == "print(2)" and second["ok"] is False and not second["sdk_calls"]
+        assert messages[3]["steps"][0]["tools"][0]["output"] is None
 
 
 async def test_interrupt_and_resume(closed_agents, monkeypatch):

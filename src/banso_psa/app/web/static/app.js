@@ -1,4 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
+import { renderSteps } from "./steps.js";
 
 const form = document.querySelector("form");
 const input = document.querySelector("textarea");
@@ -54,12 +55,17 @@ function controls({ busy = false, interruptible = false } = {}) {
   deleteButton.disabled = !activeId || loading || stoppingNow || busy;
 }
 
-function addMessage(role, text) {
+function addMessage(message) {
+  const { role, content } = message;
   const item = document.createElement("article");
   item.dataset.role = role;
   if (role !== "user") item.dataset.author = "Banso";
-  if (role === "assistant") renderMarkdown(item, text);
-  else item.textContent = text;
+  if (role === "assistant") {
+    if (message.steps?.length) item.append(renderSteps(message));
+    const answer = document.createElement("div");
+    renderMarkdown(answer, content);
+    item.append(answer);
+  } else item.textContent = content;
   messages.append(item);
 }
 
@@ -82,10 +88,10 @@ async function selectSession(id) {
     if (version !== revision) return;
     intro.hidden = data.messages.length > 0 || data.busy;
     for (const message of data.messages) {
-      addMessage(message.role, message.content);
+      addMessage(message);
     }
     const busy = data.busy || pending.has(id);
-    if (busy) addMessage("status", "Working…");
+    if (busy) addMessage({ role: "status", content: "Working…" });
     messages.scrollTop = messages.scrollHeight;
     controls({ busy, interruptible: data.interruptible });
     if (busy && (!pending.has(id) || !data.interruptible)) {
@@ -178,8 +184,8 @@ form.addEventListener("submit", async event => {
   input.value = "";
   notice.textContent = "";
   intro.hidden = true;
-  addMessage("user", content);
-  addMessage("status", "Working…");
+  addMessage({ role: "user", content });
+  addMessage({ role: "status", content: "Working…" });
   messages.scrollTop = messages.scrollHeight;
   controls({ busy: true, interruptible: true });
   renderSidebar();
