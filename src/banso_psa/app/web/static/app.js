@@ -1,6 +1,6 @@
 import { renderMarkdown } from "./markdown.js";
 import { retry, subscribe, watch } from "./events.js?v=2";
-import { liveSteps, renderSteps } from "./steps.js?v=3";
+import { liveSteps, renderSteps } from "./steps.js?v=5";
 
 const form = document.querySelector("form");
 const input = document.querySelector("textarea");
@@ -86,7 +86,7 @@ function addMessage(message) {
   item.dataset.role = role;
   if (role !== "user") item.dataset.author = "Banso";
   if (role === "assistant" && content != null) {
-    if (message.steps?.length) item.append(renderSteps(message));
+    item.append(renderSteps(message));
     const answer = document.createElement("div");
     renderMarkdown(answer, content);
     item.append(answer);
@@ -99,6 +99,7 @@ function showSession(session) {
   if (active) active.draft = input.value;
   else newDraft = input.value;
   active = session;
+  live?.dispose();
   live = null;
   sessionStorage.setItem("activeId", session?.session_id || "");
   input.value = session ? session.draft || "" : newDraft;
@@ -156,9 +157,11 @@ async function sync(session, delay = 1000) {
   if (session === active) {
     notice.textContent = data.error || (lost ? "The previous task ended without a saved answer." : "");
     intro.hidden = data.messages.length > 0 || data.busy;
+    live?.dispose();
     messages.replaceChildren();
     data.messages.forEach(addMessage);
-    live = run ? liveSteps(addMessage({ role: "assistant" }), run.steps) : null;
+    live = run ? liveSteps(addMessage({ role: "assistant" }), run) : null;
+    if (session.stop) live?.stop();
     messages.scrollTop = messages.scrollHeight;
   }
   if (!data.busy) return settle(session, data.error || lost ? "failed" : data.last_run?.status);
@@ -175,6 +178,7 @@ function listen(session, cursor, runId, delay = 1000) {
     if (type === "run_started") {
       if ((runId && runId !== event.run_id) || (visible && !live)) return sync(session);
       runId = event.run_id;
+      if (visible) live.start(event.started_at);
       return;
     }
     if (type === "session_error") {

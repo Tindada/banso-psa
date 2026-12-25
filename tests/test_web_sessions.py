@@ -230,10 +230,13 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         assert response.status_code == 202
         await asyncio.wait_for(entered.wait(), timeout=2)
         reader = stream_events(manager, key, response.json()["cursor"])
-        assert "event: run_started" in await anext(reader)
+        frame = await anext(reader)
+        assert "event: run_started" in frame
+        started = json.loads(frame.split("data: ")[1])["started_at"]
         await reader.aclose()
         assert not manager._listeners
-        assert (await client.get(url)).json()["interruptible"]
+        snapshot = (await client.get(url)).json()
+        assert snapshot["interruptible"] and snapshot["active_run"]["started_at"] == started
         release.set()
         assert (await manager.get(key).task).status == "completed"
 
@@ -338,24 +341,27 @@ async def test_title_backfill_without_reloading_history(closed_agents, monkeypat
 async def test_resume_after_restart(closed_agents):
     async with web_client() as (_, manager):
         key = await manager.create()
-        await run(manager, key, "hello")
+        first = await run(manager, key, "hello")
 
     async with web_client() as (client, manager):
         url = f"/sessions/{key}"
         assert (await client.get("/sessions?details=true")).json() == [{"session_id": key, "title": "hello"}]
         before = (await client.get(url)).json()["messages"]
-        assert before == [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "first"}]
+        assert before == [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "first", "duration_s": first.duration_s},
+        ]
         with pytest.raises(KeyError):
             manager.get(key)
 
         response = await client.post(f"{url}/chat", json={"content": "continue"})
         stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
         assert stream.text.count("event: run_started") == 1 and "reset" not in stream.text
-        assert [e.content for e in manager.get(key).trace.history if isinstance(e, UserMessage)] == [
-            "hello", "reset", "continue",
-        ]
+        history = manager.get(key).trace.history
+        assert [e.content for e in history if isinstance(e, UserMessage)] == ["hello", "reset", "continue"]
         assert (await client.get(url)).json()["messages"] == before + [
-            {"role": "user", "content": "continue"}, {"role": "assistant", "content": "first"},
+            {"role": "user", "content": "continue"},
+            {"role": "assistant", "content": "first", "duration_s": history[-1].duration_s},
         ]
         response = await client.post(f"{url}/chat", json={"content": "again"})
         stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})

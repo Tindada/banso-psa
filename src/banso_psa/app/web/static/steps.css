@@ -1,3 +1,17 @@
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .working {
+    background: linear-gradient(100deg, var(--accent) 35%, #60ad9d 50%, var(--accent) 65%) 100% 0 / 250% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    animation: shimmer 2.4s linear infinite;
+  }
+}
+
+@keyframes shimmer {
+  to { background-position: 0 0; }
+}
+
 .steps {
   white-space: normal;
   margin-bottom: 12px;
@@ -10,7 +24,10 @@
   color: var(--accent);
 }
 .steps summary:hover { color: #084c42; }
-.steps > summary, .step-heading { font-weight: 600; }
+.steps > summary { font-weight: 600; }
+.step { margin-left: 14px; }
+.step > summary { padding: 2px 0; white-space: nowrap; }
+article > time { display: block; font-size: 14px; color: var(--muted); }
 .steps section {
   margin: 10px 0;
   padding-left: 14px;
@@ -19,11 +36,10 @@
 .steps .markdown { color: #192e2b; margin: 6px 0; }
 .steps section > strong { display: block; margin-top: 6px; }
 .steps time { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
-.step-heading, .sdk-call summary { display: flex; align-items: baseline; gap: 8px; }
-.step-heading time { margin-left: auto; }
-.sdk-call summary::before { content: "›"; }
-.sdk-call[open] summary::before { transform: rotate(90deg); }
-.sdk-call summary span {
+.step > summary, .sdk-call summary { display: flex; align-items: baseline; gap: 8px; }
+.step > summary::before, .sdk-call summary::before { content: "›"; }
+.step[open] > summary::before, .sdk-call[open] summary::before { transform: rotate(90deg); }
+.step > summary span, .sdk-call summary span {
   color: var(--muted);
   flex: 1;
   white-space: nowrap;

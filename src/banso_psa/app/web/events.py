@@ -54,15 +54,15 @@ def serialize_history(history: tuple[Event, ...]) -> dict:
         if isinstance(event, UserMessage) and event.source == "user":
             messages.append({"role": "user", "content": event.content})
         elif isinstance(event, RunStarted):
-            active = {"run_id": event.run_id, "steps": []}
+            active = {"run_id": event.run_id, "started_at": event.timestamp, "steps": []}
         elif isinstance(event, StepRecord) and event.tool_calls:
             if active and active["run_id"] == event.run_id:
                 active["steps"].append(serialize_step(event))
         elif isinstance(event, RunFinished):
             last_run = {"run_id": event.run_id, "status": event.status}
-            message = {"role": "assistant", "content": _answer(event)}
+            message = {"role": "assistant", "content": _answer(event), "duration_s": event.duration_s}
             if active and active["run_id"] == event.run_id and active["steps"]:
-                message.update(active, duration_s=event.duration_s)
+                message.update(run_id=event.run_id, steps=active["steps"])
             messages.append(message)
             active = None
     return {"messages": messages, "active_run": active, "last_run": last_run, "cursor": len(history)}
@@ -94,7 +94,7 @@ async def stream_events(manager: SessionManager, session_id: str, cursor: int) -
             interruptible = manager.can_interrupt(session_id)
             for event in history[cursor:]:
                 if isinstance(event, RunStarted):
-                    yield _frame("run_started", run_id=event.run_id)
+                    yield _frame("run_started", run_id=event.run_id, started_at=event.timestamp)
                 elif isinstance(event, StepRecord) and event.tool_calls:
                     yield _frame("step", run_id=event.run_id, **serialize_step(event))
                 elif isinstance(event, RunFinished):

@@ -12,8 +12,8 @@ function disclosure(label) {
   return details;
 }
 
-function elapsed(ms) {
-  return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + "s";
+function elapsed(seconds) {
+  return Math.max(0, Math.floor(seconds)) + "s";
 }
 
 function summaryText(call) {
@@ -31,7 +31,7 @@ function sdkDetails(call) {
   const details = disclosure(call.name);
   details.className = "sdk-call";
   const summary = details.firstElementChild;
-  summary.append(element("span", summaryText(call)), element("time", elapsed(call.duration_ms)));
+  summary.append(element("span", summaryText(call)), element("time", elapsed(call.duration_ms / 1000)));
   if (!call.ok) {
     summary.classList.add("failed");
     summary.append(element("strong", "Failed"));
@@ -55,21 +55,32 @@ function textDetails(label, text) {
   return details;
 }
 
+function toolName(tool) {
+  return tool.name === "exec" ? "Python" : tool.name;
+}
+
 function stepView(step) {
+  const names = step.tools.flatMap(tool => [toolName(tool), ...tool.sdk_calls.map(call => call.name)]);
+  const details = disclosure("Step " + step.step);
+  details.className = "step";
+  const summary = details.firstElementChild;
+  summary.append(element("span", "· " + [...new Set(names)].join(" · ")));
+  if (step.tools.some(tool => !tool.ok)) summary.className = "failed";
+  details.addEventListener("toggle", () => details.append(stepBody(step)), { once: true });
+  return details;
+}
+
+function stepBody(step) {
   const section = element("section");
-  const heading = element("div", "Step " + step.step);
-  heading.className = "step-heading";
-  heading.append(element("time", elapsed(step.latency_ms)));
-  section.append(heading);
+  section.append(element("time", "Step duration · " + elapsed(step.latency_ms / 1000)));
   if (step.content) {
     const explanation = element("div");
     renderMarkdown(explanation, step.content);
     section.append(explanation);
   }
   for (const tool of step.tools) {
-    const name = tool.name === "exec" ? "Python" : tool.name;
     const status = tool.ok == null ? "Incomplete" : tool.ok ? "Success" : "Failed";
-    const title = element("strong", name + " · " + status);
+    const title = element("strong", toolName(tool) + " · " + status);
     if (!tool.ok) title.className = "failed";
     section.append(title);
     for (const call of tool.sdk_calls) section.append(sdkDetails(call));
@@ -80,8 +91,7 @@ function stepView(step) {
 }
 
 function stepLabel(count, seconds) {
-  const label = count + (count === 1 ? " step" : " steps");
-  return seconds == null ? label : label + " · " + seconds.toFixed(1) + "s";
+  return count + (count === 1 ? " step · " : " steps · ") + elapsed(seconds);
 }
 
 function stepContainer(label) {
@@ -90,7 +100,8 @@ function stepContainer(label) {
   return details;
 }
 
-export function renderSteps({ steps, duration_s }) {
+export function renderSteps({ steps = [], duration_s }) {
+  if (!steps.length) return element("time", elapsed(duration_s));
   const details = stepContainer(stepLabel(steps.length, duration_s));
   details.addEventListener("toggle", () => {
     for (const step of steps) details.append(stepView(step));
@@ -99,34 +110,65 @@ export function renderSteps({ steps, duration_s }) {
 }
 
 // Append in place so opening Code or Output survives later steps.
-export function liveSteps(article, steps = []) {
+export function liveSteps(article, { steps = [], started_at } = {}) {
   const details = stepContainer("");
   details.open = true;
-  details.hidden = true;
-  const status = element("div", "Working…");
-  article.append(details, status);
+  const status = element("span");
+  const action = element("span", "Working");
+  action.className = "working";
+  const progress = document.createTextNode("");
+  status.append(action, progress);
+  status.setAttribute("aria-live", "off");
+  article.append(status);
   let last = 0;
   let count = 0;
+  let started, timer;
+  const dispose = () => clearInterval(timer);
+
+  function start(timestamp) {
+    dispose();
+    started = Date.parse(timestamp) || Date.now();
+    update();
+    timer = setInterval(update, 1000);
+  }
+
+  function update() {
+    const seconds = (Date.now() - started) / 1000;
+    progress.data = " · " + (count ? stepLabel(count, seconds) : elapsed(seconds));
+  }
   function append(step) {
     if (step.step <= last) return;
     last = step.step;
-    details.hidden = false;
+    if (!count) {
+      status.replaceWith(details);
+      details.firstElementChild.append(status);
+    }
+    count++;
     details.append(stepView(step));
-    details.firstElementChild.textContent = stepLabel(++count);
+    update();
   }
+  start(started_at);
   steps.forEach(append);
   return {
-    append,
+    append, start, dispose,
     finish(result) {
-      details.open = false;
-      details.firstElementChild.textContent = stepLabel(count, result.duration_s);
-      renderMarkdown(status, result.final_answer);
+      dispose();
+      if (count) {
+        details.open = false;
+        status.textContent = stepLabel(count, result.duration_s);
+      } else status.replaceWith(renderSteps(result));
+      const answer = element("div");
+      renderMarkdown(answer, result.final_answer);
+      article.append(answer);
     },
     fail() {
-      status.remove();
+      dispose();
+      if (count) action.replaceWith("Failed");
+      else status.remove();
     },
     stop() {
-      status.textContent = "Stopping…";
+      action.className = "";
+      action.textContent = "Stopping";
     },
   };
 }
