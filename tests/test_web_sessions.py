@@ -1,14 +1,17 @@
 import asyncio
+import json
 import threading
 from contextlib import asynccontextmanager
 
 import pytest
 
 from banso_psa.app.web import sessions
+from banso_psa.app.web.events import stream_events
 from banso_psa.core.agent import Agent
 from banso_psa.core.executor import Executor
 from banso_psa.core.models import LLMResponse, RunFinished, RunStarted, StepRecord, ToolCall, ToolResult, UserMessage
-from tests.fakes import FakeLLM
+from banso_psa.core.trace import TraceWriteError
+from tests.fakes import FakeLLM, FakeProvider
 
 
 @pytest.fixture
@@ -30,6 +33,11 @@ def closed_agents(monkeypatch, tmp_path):
     return closed
 
 
+async def run(manager, key, message):
+    _, task = await manager.start(key, message)
+    return await task
+
+
 async def test_independent_conversations_and_cleanup(closed_agents):
     manager = sessions.SessionManager()
     a = await manager.create()
@@ -37,18 +45,16 @@ async def test_independent_conversations_and_cleanup(closed_agents):
     assert manager.list_sessions() == [a, b]
 
     first, second = manager.get(a), manager.get(b)
-    assert (await first.run("hello")).final_answer == "first"
+    assert (await run(manager, a, "hello")).final_answer == "first"
     assert not second.trace.history
-    assert (await first.run("again")).final_answer == "second"
+    assert (await run(manager, a, "again")).final_answer == "second"
     assert first.agent.llm.seen_messages[1][1]["content"] == "hello"
 
     await manager.close(a)
     assert closed_agents == [first.agent]
     with pytest.raises(KeyError):
         manager.get(a)
-    with pytest.raises(RuntimeError):
-        await first.run("closed")
-    assert (await second.run("other")).final_answer == "first"
+    assert (await run(manager, b, "other")).final_answer == "first"
     await manager.close_all()
     assert closed_agents == [first.agent, second.agent]
     assert set(manager.list_sessions()) == {a, b}
@@ -57,14 +63,14 @@ async def test_independent_conversations_and_cleanup(closed_agents):
 async def test_idle_session_cleanup(closed_agents):
     manager = sessions.SessionManager()
     key = await manager.create()
-    await manager.run(key, "hello")
+    await run(manager, key, "hello")
     session = manager.get(key)
     session.idle_since -= 1800
     await manager.history(key)
     await manager.close_idle(1800)
     assert closed_agents == [session.agent]
     assert (await manager.history(key))[0] == session.trace.history
-    await manager.run(key, "continue")
+    await run(manager, key, "continue")
     assert manager.get(key).agent is not session.agent
     await manager.close_all()
 
@@ -80,7 +86,7 @@ async def test_running_session_not_closed(closed_agents, monkeypatch):
         return LLMResponse(content="done")
 
     monkeypatch.setattr(session.agent.llm, "complete", complete)
-    result = await manager.run(key, "hello")
+    result = await run(manager, key, "hello")
     assert result.final_answer == "done"
     await manager.close_idle(1800)
     assert not closed_agents
@@ -111,7 +117,16 @@ async def test_session_routes(closed_agents):
             assert (await client.get(url)).json()["busy"]
             assert (await client.post(f"{url}/chat", json=body)).status_code == 409
             assert (await client.delete(delete_url)).status_code == 409
-        assert (await client.post(f"{url}/chat", json=body)).json()["message"] == "first"
+        response = await client.post(f"{url}/chat", json=body)
+        assert response.status_code == 202 and response.json() == {"cursor": 0}
+        stream = await client.get(f"{url}/events?after=0")
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        assert "event: run_started" in stream.text
+        assert '"final_answer": "first"' in stream.text
+        assert "event: step" not in stream.text
+        assert "event: reset" in (await client.get(f"{url}/events?after=999")).text
+        assert (await client.get(f"{url}/events?after=-1")).status_code == 422
+        assert (await client.get("/sessions/missing/events")).status_code == 404
         assert (await client.delete(url)).status_code == 400
         assert (await client.delete(delete_url)).status_code == 204
         assert (await client.get(url)).status_code == 404
@@ -179,7 +194,7 @@ async def test_interrupt_and_resume(closed_agents, monkeypatch):
         url = f"/sessions/{key}"
         stop = f"{url}/interrupt"
         body = {"content": "hello"}
-        chat = asyncio.create_task(client.post(f"{url}/chat", json=body))
+        assert (await client.post(f"{url}/chat", json=body)).status_code == 202
         await asyncio.wait_for(entered.wait(), timeout=2)
         assert (await client.post(stop)).json()["accepted"]
         await asyncio.wait_for(stopping.wait(), timeout=2)
@@ -188,11 +203,13 @@ async def test_interrupt_and_resume(closed_agents, monkeypatch):
         assert (await client.delete(f"{url}?confirm=true")).status_code == 409
         assert (await client.post(f"{url}/chat", json=body)).status_code == 409
         release.set()
-        assert (await chat).json() == {"status": "interrupted", "message": "Stopped"}
+        stream = await client.get(f"{url}/events")
+        assert '"status": "interrupted"' in stream.text
+        assert '"busy": false' in stream.text
         assert closed_agents == [session.agent]
         assert (await client.get(url)).json()["messages"][-1]["content"] == "Stopped"
         assert not (await client.post(stop)).json()["accepted"]
-        await manager.run(key, "continue")
+        await run(manager, key, "continue")
         history = manager.get(key).trace.history
         assert [e.content for e in history if isinstance(e, UserMessage)] == ["hello", "reset", "continue"]
 
@@ -209,22 +226,107 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         key = await manager.create()
         url = f"/sessions/{key}"
         monkeypatch.setattr(manager.get(key).agent.llm, "complete", complete)
-        chat = asyncio.create_task(client.post(f"{url}/chat", json={"content": "hello"}))
+        response = await client.post(f"{url}/chat", json={"content": "hello"})
+        assert response.status_code == 202
         await asyncio.wait_for(entered.wait(), timeout=2)
-        chat.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await chat
+        reader = stream_events(manager, key, response.json()["cursor"])
+        assert "event: run_started" in await anext(reader)
+        await reader.aclose()
+        assert not manager._listeners
         assert (await client.get(url)).json()["interruptible"]
         release.set()
-        assert (await manager.get(key).current_task).status == "completed"
+        assert (await manager.get(key).task).status == "completed"
+
+
+async def test_live_steps_and_replay(closed_agents, monkeypatch):
+    proceed, finish = asyncio.Event(), asyncio.Event()
+
+    async def complete(messages, tools):
+        if messages[-1]["role"] == "user":
+            await proceed.wait()
+            return LLMResponse(
+                content="Checking", reasoning_content="private",
+                tool_calls=[ToolCall(id="1", name="exec", arguments={"code": "print(42)"})],
+            )
+        await finish.wait()
+        return LLMResponse(content="42")
+
+    async with web_client() as (client, manager):
+        key = await manager.create()
+        url = f"/sessions/{key}"
+        agent = manager.get(key).agent
+        agent.executor = Executor([FakeProvider(name="exec")])
+        monkeypatch.setattr(agent.llm, "complete", complete)
+        await client.post(f"{url}/chat", json={"content": "question"})
+        try:
+            snapshot = (await client.get(url)).json()
+            assert snapshot["busy"] and snapshot["interruptible"]
+            assert (await client.post(f"{url}/chat", json={"content": "duplicate"})).status_code == 409
+            assert (await client.delete(f"{url}?confirm=true")).status_code == 409
+            await manager.close_idle(0)
+            readers = [stream_events(manager, key, snapshot["cursor"]) for _ in range(2)]
+            for reader in readers:
+                assert "event: session_state" in await anext(reader)
+            proceed.set()
+            for reader in readers:
+                frame = await asyncio.wait_for(anext(reader), 2)
+                assert "event: step" in frame and "private" not in frame
+                data = json.loads(frame.split("data: ")[1])
+                assert data["tools"][0]["code"] == "print(42)"
+            current = (await client.get(url)).json()
+            assert current["active_run"]["run_id"] == data.pop("run_id")
+            assert current["active_run"]["steps"] == [data]
+        finally:
+            proceed.set()
+            finish.set()
+        for reader in readers:
+            # No repeated busy state between the tool step and the final answer.
+            assert "event: run_finished" in await asyncio.wait_for(anext(reader), 2)
+            assert '"busy": false' in await anext(reader)
+            await reader.aclose()
+        stream = await client.get(f"{url}/events", params={"after": current["cursor"]})
+        assert "event: step" not in stream.text and stream.text.count("event: run_finished") == 1
+        assert '"final_answer": "42"' in stream.text
+        restored = (await client.get(url)).json()
+        assert restored["active_run"] is None
+        assert restored["last_run"] == {"run_id": current["active_run"]["run_id"], "status": "completed"}
+        assert not manager._listeners
+
+
+@pytest.mark.parametrize("first_write", [True, False])
+async def test_trace_write_failure(closed_agents, monkeypatch, first_write):
+    async with web_client() as (client, manager):
+        key = await manager.create()
+        url = f"/sessions/{key}"
+        if not first_write:
+            await run(manager, key, "hello")
+
+        trace = manager.get(key).trace
+        append = trace.append
+
+        def fail_write(event):
+            if first_write or isinstance(event, StepRecord):
+                raise TraceWriteError("private")
+            append(event)
+
+        monkeypatch.setattr(trace, "append", fail_write)
+        response = await client.post(f"{url}/chat", json={"content": "fail"})
+        stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
+        assert "event: session_error" in stream.text and "private" not in stream.text
+        snapshot = (await client.get(url)).json()
+        assert not snapshot["busy"] and snapshot["error"]
+        assert key in manager.list_sessions()
+        assert [m["content"] for m in snapshot["messages"]] == ([] if first_write else ["hello", "first"])
+        assert (await run(manager, key, "continue")).status == "completed"
+        assert not manager.error(key)
 
 
 async def test_title_backfill_without_reloading_history(closed_agents, monkeypatch):
     manager = sessions.SessionManager()
     key = await manager.create()
     trace = manager.get(key).trace
-    await manager.run(key, "问" * 40)
-    await manager.run(key, "second")
+    await run(manager, key, "问" * 40)
+    await run(manager, key, "second")
     await manager.close(key)
     assert trace.read_metadata(trace.session_dir)["title"] == "问" * 32
     (trace.session_dir / "metadata.json").unlink()
@@ -236,7 +338,7 @@ async def test_title_backfill_without_reloading_history(closed_agents, monkeypat
 async def test_resume_after_restart(closed_agents):
     async with web_client() as (_, manager):
         key = await manager.create()
-        await manager.run(key, "hello")
+        await run(manager, key, "hello")
 
     async with web_client() as (client, manager):
         url = f"/sessions/{key}"
@@ -246,21 +348,25 @@ async def test_resume_after_restart(closed_agents):
         with pytest.raises(KeyError):
             manager.get(key)
 
-        await client.post(f"{url}/chat", json={"content": "continue"})
+        response = await client.post(f"{url}/chat", json={"content": "continue"})
+        stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
+        assert stream.text.count("event: run_started") == 1 and "reset" not in stream.text
         assert [e.content for e in manager.get(key).trace.history if isinstance(e, UserMessage)] == [
             "hello", "reset", "continue",
         ]
         assert (await client.get(url)).json()["messages"] == before + [
             {"role": "user", "content": "continue"}, {"role": "assistant", "content": "first"},
         ]
-        assert (await client.post(f"{url}/chat", json={"content": "again"})).json()["message"] == "second"
+        response = await client.post(f"{url}/chat", json={"content": "again"})
+        stream = await client.get(f"{url}/events", params={"after": response.json()["cursor"]})
+        assert '"final_answer": "second"' in stream.text
     assert len(closed_agents) == 2
 
 
 async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
     manager = sessions.SessionManager()
     key = await manager.create()
-    await manager.run(key, "first")
+    await run(manager, key, "first")
     await manager.close(key)
     entered, release = asyncio.Event(), asyncio.Event()
     open_search = sessions.open_search_agent
@@ -273,10 +379,10 @@ async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
             yield agent
 
     monkeypatch.setattr(sessions, "open_search_agent", slow_open)
-    first = asyncio.create_task(manager.run(key, "resume"))
+    first = asyncio.create_task(run(manager, key, "resume"))
     await asyncio.wait_for(entered.wait(), timeout=2)
     with pytest.raises(sessions.SessionBusyError):
-        await manager.run(key, "duplicate")
+        await run(manager, key, "duplicate")
     with pytest.raises(sessions.SessionBusyError):
         await manager.delete(key)
     release.set()
@@ -289,7 +395,7 @@ async def test_delete_saved_session(closed_agents):
     manager = sessions.SessionManager()
     key = await manager.create()
     directory = manager.get(key).trace.session_dir
-    await manager.run(key, "hello")
+    await run(manager, key, "hello")
     await manager.close(key)
     other = await manager.create()
     await manager.delete(key)
@@ -302,7 +408,7 @@ async def test_delete_saved_session(closed_agents):
 async def test_delete_blocks_resume(closed_agents, monkeypatch):
     manager = sessions.SessionManager()
     key = await manager.create()
-    await manager.run(key, "hello")
+    await run(manager, key, "hello")
     entered, release = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
     rmtree = sessions.shutil.rmtree
@@ -317,7 +423,7 @@ async def test_delete_blocks_resume(closed_agents, monkeypatch):
     try:
         await asyncio.wait_for(entered.wait(), timeout=2)
         with pytest.raises(sessions.SessionBusyError):
-            await manager.run(key, "resume")
+            await run(manager, key, "resume")
         with pytest.raises(sessions.SessionBusyError):
             await manager.delete(key)
     finally:

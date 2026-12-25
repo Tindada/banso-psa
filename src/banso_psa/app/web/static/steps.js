@@ -79,12 +79,54 @@ function stepView(step) {
   return section;
 }
 
-export function renderSteps({ steps, duration_s }) {
-  const count = steps.length;
-  const details = disclosure(count + (count === 1 ? " step" : " steps") + " · " + duration_s.toFixed(1) + "s");
+function stepLabel(count, seconds) {
+  const label = count + (count === 1 ? " step" : " steps");
+  return seconds == null ? label : label + " · " + seconds.toFixed(1) + "s";
+}
+
+function stepContainer(label) {
+  const details = disclosure(label);
   details.className = "steps";
+  return details;
+}
+
+export function renderSteps({ steps, duration_s }) {
+  const details = stepContainer(stepLabel(steps.length, duration_s));
   details.addEventListener("toggle", () => {
     for (const step of steps) details.append(stepView(step));
   }, { once: true });
   return details;
+}
+
+// Append in place so opening Code or Output survives later steps.
+export function liveSteps(article, steps = []) {
+  const details = stepContainer("");
+  details.open = true;
+  details.hidden = true;
+  const status = element("div", "Working…");
+  article.append(details, status);
+  let last = 0;
+  let count = 0;
+  function append(step) {
+    if (step.step <= last) return;
+    last = step.step;
+    details.hidden = false;
+    details.append(stepView(step));
+    details.firstElementChild.textContent = stepLabel(++count);
+  }
+  steps.forEach(append);
+  return {
+    append,
+    finish(result) {
+      details.open = false;
+      details.firstElementChild.textContent = stepLabel(count, result.duration_s);
+      renderMarkdown(status, result.final_answer);
+    },
+    fail() {
+      status.remove();
+    },
+    stop() {
+      status.textContent = "Stopping…";
+    },
+  };
 }

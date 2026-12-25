@@ -7,7 +7,7 @@
 .steps summary {
   cursor: pointer;
   padding: 4px 0;
-  color: #11695b;
+  color: var(--accent);
 }
 .steps summary:hover { color: #084c42; }
 .steps > summary, .step-heading { font-weight: 600; }
@@ -18,19 +18,19 @@
 }
 .steps .markdown { color: #192e2b; margin: 6px 0; }
 .steps section > strong { display: block; margin-top: 6px; }
-.steps time { font-weight: 400; color: #586e68; font-variant-numeric: tabular-nums; }
+.steps time { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 .step-heading, .sdk-call summary { display: flex; align-items: baseline; gap: 8px; }
 .step-heading time { margin-left: auto; }
 .sdk-call summary::before { content: "›"; }
 .sdk-call[open] summary::before { transform: rotate(90deg); }
 .sdk-call summary span {
-  color: #586e68;
+  color: var(--muted);
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.steps .failed { color: #a33e29; }
+.steps .failed { color: var(--error); }
 .steps pre, .steps dl {
   margin: 4px 0 10px;
   background: #edf1ec;
@@ -42,5 +42,5 @@
 }
 .steps pre { font: 13px/1.6 ui-monospace, monospace; }
 .steps dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; }
-.steps dt { text-transform: capitalize; color: #586e68; }
+.steps dt { text-transform: capitalize; color: var(--muted); }
 .steps dd { margin: 0; white-space: pre-wrap; }

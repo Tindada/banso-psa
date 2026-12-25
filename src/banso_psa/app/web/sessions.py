@@ -36,34 +36,12 @@ class WebSession:
     resources: AsyncExitStack
     closing: bool = False
     idle_since: float = field(default_factory=time.monotonic)
-    current_task: asyncio.Task | None = None
+    task: asyncio.Task | None = None
+    stopping: bool = False
 
-    async def run(self, message: str) -> RunFinished:
-        if self.closing or self.trace.run_lock.locked():
-            raise SessionBusyError("Session is closing or busy")
-        task = asyncio.current_task()
-        self.current_task = task
-        try:
-            return await self.agent.run(message, self.trace)
-        except asyncio.CancelledError:
-            # Only an explicit interrupt clears the reference before the task exits.
-            if self.current_task is not None:
-                raise
-            result = self.trace.history[-1]
-            if not isinstance(result, RunFinished) or result.status != "interrupted":
-                raise
-            task.uncancel()
-            return result
-        finally:
-            self.current_task = None
-            self.idle_since = time.monotonic()
-
-    def interrupt(self) -> bool:
-        task = self.current_task
-        if task is None:
-            return False
-        self.current_task = None
-        return task.cancel()
+    @property
+    def busy(self) -> bool:
+        return self.task is not None or self.closing or self.trace.run_lock.locked()
 
 
 class SessionManager:
@@ -71,6 +49,30 @@ class SessionManager:
         self._root = Path(runs_dir).absolute()
         self._sessions: dict[str, WebSession] = {}
         self._reserved: set[str] = set()
+        self._listeners: dict[str, set[asyncio.Event]] = {}
+        self._failed: set[str] = set()
+
+    @contextmanager
+    def subscribe(self, session_id: str):
+        # Each reader has its own wakeup. Only the trace holds the actual events.
+        changed = asyncio.Event()
+        listeners = self._listeners.setdefault(session_id, set())
+        listeners.add(changed)
+        try:
+            yield changed
+        finally:
+            listeners.remove(changed)
+            if not listeners:
+                del self._listeners[session_id]
+
+    def _notify(self, session_id: str) -> None:
+        for changed in self._listeners.get(session_id, ()):
+            changed.set()
+
+    def error(self, session_id: str) -> str | None:
+        if session_id in self._failed:
+            return "The task failed unexpectedly. Check the server logs."
+        return None
 
     def _saved_session(self, session_id: str) -> tuple[Path, int]:
         directory = self._root / session_id
@@ -83,6 +85,10 @@ class SessionManager:
         if not stat.S_ISREG(info.st_mode):
             raise KeyError(session_id)
         return directory, info.st_mtime_ns
+
+    def check_exists(self, session_id: str) -> None:
+        if session_id not in self._sessions:
+            self._saved_session(session_id)
 
     def _load(self, session_id: str) -> TraceSession:
         try:
@@ -143,7 +149,7 @@ class SessionManager:
             session = self._sessions.get(session_id)
             if session is None:
                 return trace, session_id in self._reserved
-        return session.trace, session.closing or session.trace.run_lock.locked()
+        return session.trace, session.busy
 
     async def history(self, session_id: str) -> tuple[tuple[Event, ...], bool]:
         trace, busy = await self._trace(session_id)
@@ -155,6 +161,7 @@ class SessionManager:
             agent = await stack.enter_async_context(open_search_agent(config))
             if trace is None:
                 trace = TraceSession.create(self._root)
+            agent.on_step = lambda _: self._notify(trace.session_id)
             session = WebSession(agent, trace, stack.pop_all())
             self._sessions[trace.session_id] = session
             return session
@@ -175,34 +182,73 @@ class SessionManager:
             yield
         finally:
             self._reserved.remove(session_id)
+            self._notify(session_id)
 
     def can_interrupt(self, session_id: str) -> bool:
         session = self._sessions.get(session_id)
-        return session is not None and session.current_task is not None
+        return bool(session and session.task and not session.stopping and not session.closing
+                    and session.trace.run_lock.locked())
 
     def interrupt(self, session_id: str) -> bool:
         if session_id in self._reserved:
             raise SessionBusyError("Session is opening or being deleted")
-        session = self._sessions.get(session_id)
-        if session is None:
-            self._saved_session(session_id)
+        self.check_exists(session_id)
+        if not self.can_interrupt(session_id):
             return False
-        return session.interrupt()
+        session = self._sessions[session_id]
+        session.stopping = session.task.cancel()
+        self._notify(session_id)
+        return session.stopping
 
-    async def run(self, session_id: str, message: str) -> RunFinished:
+    async def start(self, session_id: str, message: str) -> tuple[int, asyncio.Task]:
         session = self._sessions.get(session_id)
         if session is None:
             with self._reserve(session_id):
                 trace = await asyncio.to_thread(self._load, session_id)
                 session = await self._open(trace)
-        first_run = not session.trace.history
-        result = await session.run(message)
-        if first_run:
-            self._save_title(session.trace, message[:TITLE_LENGTH])
-        if result.status == "interrupted":
-            # Cancellation during Python execution invalidates the sandbox.
-            await self.close(session_id)
-        return result
+        if session.busy:
+            raise SessionBusyError("Session is closing or busy")
+
+        cursor = len(session.trace.history)
+        if not cursor:
+            # An empty log keeps the chat recoverable even if the first append fails.
+            try:
+                session.trace.path.touch()
+            except OSError as exc:
+                raise SessionHistoryError(session_id) from exc
+        self._failed.discard(session_id)
+        task = asyncio.create_task(self._execute(session, message, first_run=cursor == 0))
+        session.task = task
+        # Enter Agent.run before accepting Stop. The task outlives the HTTP request.
+        await asyncio.sleep(0)
+        return cursor, task
+
+    async def _execute(self, session: WebSession, message: str, *, first_run: bool) -> RunFinished | None:
+        key = session.trace.session_id
+        try:
+            self._notify(key)
+            try:
+                result = await session.agent.run(message, session.trace)
+            except asyncio.CancelledError:
+                if not session.stopping:
+                    raise
+                result = session.trace.history[-1]
+                if not isinstance(result, RunFinished) or result.status != "interrupted":
+                    raise
+                session.task.uncancel()
+            if first_run:
+                self._save_title(session.trace, message[:TITLE_LENGTH])
+            if session.stopping:
+                await self.close(key)
+            return result
+        except Exception:
+            logger.exception("Background task failed for chat %s", key)
+            self._failed.add(key)
+            await self.close(key)
+        finally:
+            session.task = None
+            session.idle_since = time.monotonic()
+            self._notify(key)
 
     async def delete(self, session_id: str) -> None:
         with self._reserve(session_id):
@@ -218,6 +264,7 @@ class SessionManager:
             removal = asyncio.create_task(asyncio.to_thread(shutil.rmtree, directory))
             try:
                 await asyncio.shield(removal)
+                self._failed.discard(session_id)
             except asyncio.CancelledError:
                 await removal
                 raise
@@ -226,16 +273,20 @@ class SessionManager:
         session = self._sessions.get(session_id)
         if session is None:
             return
+        if session.task is not None and session.task is not asyncio.current_task():
+            raise SessionBusyError("Session is busy")
         if not wait and session.trace.run_lock.locked():
             raise SessionBusyError("Session is closing or busy")
         async with session.trace.run_lock:
             if session.closing:
                 return
             session.closing = True
+            self._notify(session_id)
             try:
                 await session.resources.aclose()
             finally:
                 del self._sessions[session_id]
+                self._notify(session_id)
 
     async def close_idle(self, timeout: float) -> None:
         cutoff = time.monotonic() - timeout
@@ -251,6 +302,8 @@ class SessionManager:
                 logger.exception("Failed to close idle session %s", session_id)
 
     async def close_all(self) -> None:
+        tasks = [s.task for s in self._sessions.values() if s.task]
+        await asyncio.gather(*tasks, return_exceptions=True)
         async with asyncio.TaskGroup() as group:
             for session_id in list(self._sessions):
                 group.create_task(self.close(session_id, wait=True))

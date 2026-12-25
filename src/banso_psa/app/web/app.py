@@ -2,12 +2,12 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from banso_psa.app.web.events import serialize_history
+from banso_psa.app.web.events import serialize_history, stream_events
 from banso_psa.app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
 
 STATIC_DIR = Path(__file__).with_name("static")
@@ -59,7 +59,7 @@ def session_errors():
     except KeyError as exc:
         raise HTTPException(404, "Chat not found.") from exc
     except SessionHistoryError as exc:
-        raise HTTPException(500, "Could not read the chat history. Check events.jsonl.") from exc
+        raise HTTPException(500, "Could not access the chat history. Check events.jsonl.") from exc
     except SessionBusyError as exc:
         raise HTTPException(409, "This chat is busy. Please try again shortly.") from exc
     except ModuleNotFoundError as exc:
@@ -100,7 +100,8 @@ async def session_history(session_id: str, request: Request):
         history, busy = await manager.history(session_id)
 
     return {
-        "messages": serialize_history(history),
+        **serialize_history(history),
+        "error": manager.error(session_id),
         "busy": busy,
         "interruptible": manager.can_interrupt(session_id),
     }
@@ -112,17 +113,23 @@ async def interrupt_session(session_id: str, request: Request):
         return {"accepted": request.app.state.manager.interrupt(session_id)}
 
 
-@app.post("/sessions/{session_id}/chat")
+@app.post("/sessions/{session_id}/chat", status_code=202)
 async def session_chat(session_id: str, message: Message, request: Request):
     with session_errors():
-        # Keep the run independent of the HTTP request, even on disconnect.
-        result = await asyncio.shield(request.app.state.manager.run(session_id, message.content))
+        cursor, _ = await request.app.state.manager.start(session_id, message.content)
+    return {"cursor": cursor}
 
-    if result.status == "interrupted":
-        return {"status": result.status, "message": "Stopped"}
-    if result.status != "completed":
-        raise HTTPException(502, f"Task incomplete ({result.status}). Check the logs in runs/web.")
-    return {"status": result.status, "message": result.final_answer}
+
+@app.get("/sessions/{session_id}/events")
+async def session_events(session_id: str, request: Request, after: int = Query(0, ge=0)):
+    manager = request.app.state.manager
+    with session_errors():
+        manager.check_exists(session_id)
+    return StreamingResponse(
+        stream_events(manager, session_id, after),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.delete("/sessions/{session_id}", status_code=204)
