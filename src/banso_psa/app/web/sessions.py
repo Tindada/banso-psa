@@ -7,7 +7,7 @@ import re
 import shutil
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +67,7 @@ class WebSession:
 
 
 class SessionManager:
-    def __init__(self, get_config: Callable[[], SearchConfig], runs_dir: str | Path = "runs/web"):
+    def __init__(self, get_config: Callable[[], Awaitable[SearchConfig]], runs_dir: str | Path = "runs/web"):
         self._get_config = get_config
         self._root = Path(runs_dir).absolute()
         self._sessions: dict[str, WebSession] = {}
@@ -162,7 +162,7 @@ class SessionManager:
         return SessionSnapshot(trace.history, state, self.error(session_id))
 
     async def _open(self, trace: TraceSession | None = None) -> WebSession:
-        config = self._get_config()
+        config = await self._get_config()
         async with AsyncExitStack() as stack:
             agent = await stack.enter_async_context(open_search_agent(config))
             if trace is None:

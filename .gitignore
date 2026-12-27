@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .env
 runs/
+data/settings/
 .playwright-mcp/
 dist/
 build/

@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.app.web import sessions
 from banso_psa.app.web.events import stream_events
 from banso_psa.core.agent import Agent
@@ -13,10 +12,11 @@ from banso_psa.core.executor import Executor
 from banso_psa.core.models import LLMResponse, RunFinished, RunStarted, StepRecord, ToolCall, ToolResult, UserMessage
 from banso_psa.core.trace import TraceWriteError
 from tests.fakes import FakeLLM, FakeProvider
+from tests.web_client import FAKE_CONFIG, web_client
 
 
-def fake_config():
-    return SearchConfig(LLMConfig("fake"), "search-key")
+async def fake_config():
+    return FAKE_CONFIG
 
 
 @pytest.fixture
@@ -33,7 +33,6 @@ def closed_agents(monkeypatch, tmp_path):
         finally:
             closed.append(agent)
 
-    monkeypatch.setattr("banso_psa.app.env.load_search_config", fake_config)
     monkeypatch.setattr(sessions, "open_search_agent", fake_search)
     return closed
 
@@ -98,37 +97,43 @@ async def test_running_session_not_closed(closed_agents, monkeypatch):
     await manager.close_all()
 
 
-@asynccontextmanager
-async def web_client():
-    pytest.importorskip("fastapi")
-    httpx = pytest.importorskip("httpx")
-    from banso_psa.app.web.app import app
-
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client, app.state.manager
-
-
-async def test_missing_config_allows_history_but_prevents_opening(closed_agents, monkeypatch):
+async def test_missing_config_allows_history_but_prevents_opening(closed_agents):
     manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     await run(manager, key, "hello")
     await manager.close_all()
 
-    def missing_config():
-        raise ValueError("missing key")
-
-    monkeypatch.setattr("banso_psa.app.env.load_search_config", missing_config)
-    async with web_client() as (client, _):
+    async with web_client(config=None) as (client, _, _):
         url = f"/sessions/{key}"
         assert (await client.get(url)).json()["messages"]
         assert (await client.post("/sessions")).status_code == 503
         assert (await client.post(f"{url}/chat", json={"content": "again"})).status_code == 503
 
 
+async def test_config_applies_on_agent_open(closed_agents, monkeypatch):
+    opened = []
+    fake_search = sessions.open_search_agent
+
+    def record_open(config):
+        opened.append(config.llm.model)
+        return fake_search(config)
+
+    monkeypatch.setattr(sessions, "open_search_agent", record_open)
+    async with web_client(config=None) as (client, manager, _):
+        initial = {"model": "deepseek/first", "api_base": None, "api_key": "first-key"}
+        assert (await client.put("/settings", json=initial)).status_code == 200
+        key = await manager.create()
+        update = {"model": "deepseek/second", "api_base": None}
+        assert (await client.put("/settings", json=update)).status_code == 200
+        await run(manager, key, "still first")
+        await manager.create()
+        await manager.close(key)
+        await run(manager, key, "reopen")
+        assert opened == ["deepseek/first", "deepseek/second", "deepseek/second"]
+
+
 async def test_session_routes(closed_agents):
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         assert (await client.get("/sessions")).json() == []
         key = (await client.post("/sessions")).json()["session_id"]
         url = f"/sessions/{key}"
@@ -159,7 +164,7 @@ async def test_session_routes(closed_agents):
 
 
 async def test_saved_execution_history(closed_agents):
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         key = await manager.create()
         trace = manager.get(key).trace
         searches = [
@@ -210,7 +215,7 @@ async def test_interrupt_and_resume(closed_agents, monkeypatch):
             stopping.set()
             await asyncio.wait_for(release.wait(), timeout=3)
 
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         key = await manager.create()
         session = manager.get(key)
         monkeypatch.setattr(session.agent.llm, "complete", complete)
@@ -246,7 +251,7 @@ async def test_disconnect_keeps_running(closed_agents, monkeypatch):
         await asyncio.wait_for(release.wait(), timeout=3)
         return LLMResponse(content="done")
 
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         key = await manager.create()
         url = f"/sessions/{key}"
         monkeypatch.setattr(manager.get(key).agent.llm, "complete", complete)
@@ -279,7 +284,7 @@ async def test_live_steps_and_replay(closed_agents, monkeypatch):
         await finish.wait()
         return LLMResponse(content="42")
 
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         key = await manager.create()
         url = f"/sessions/{key}"
         agent = manager.get(key).agent
@@ -329,7 +334,7 @@ async def test_live_steps_and_replay(closed_agents, monkeypatch):
 
 @pytest.mark.parametrize("first_write", [True, False])
 async def test_trace_write_failure(closed_agents, monkeypatch, first_write):
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         key = await manager.create()
         url = f"/sessions/{key}"
         if not first_write:
@@ -369,11 +374,11 @@ async def test_title_reads_only_metadata(closed_agents, monkeypatch):
 
 
 async def test_resume_after_restart(closed_agents):
-    async with web_client() as (_, manager):
+    async with web_client() as (_, manager, _):
         key = await manager.create()
         first = await run(manager, key, "hello")
 
-    async with web_client() as (client, manager):
+    async with web_client(config=None) as (client, manager, _):
         url = f"/sessions/{key}"
         assert (await client.get("/sessions")).json() == [{"session_id": key, "title": "hello"}]
         before = (await client.get(url)).json()["messages"]
@@ -476,7 +481,7 @@ async def test_unreadable_history_does_not_block_other_sessions(tmp_path, closed
     log.write_bytes(b"broken")
     link = root / ("b" * 32)
     link.symlink_to(bad, target_is_directory=True)
-    async with web_client() as (client, manager):
+    async with web_client() as (client, manager, _):
         good = await manager.create()
         summaries = (await client.get("/sessions")).json()
         assert [s["session_id"] for s in summaries] == [good, bad.name]

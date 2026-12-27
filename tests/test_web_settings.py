@@ -1,0 +1,64 @@
+import os
+
+import pytest
+
+from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.web.config_store import ConfigStoreError, JsonConfigStore
+from tests.web_client import web_client
+
+
+async def test_user_settings_persist_separately(tmp_path):
+    store = JsonConfigStore(tmp_path)
+    first = SearchConfig(LLMConfig("deepseek/test", "first"))
+    second = SearchConfig(LLMConfig("openai/test", "second"), "search")
+    await store.save("alice", first)
+    await store.save("bob", second)
+    reopened = JsonConfigStore(tmp_path)
+    assert await reopened.load("alice") == first
+    assert await reopened.load("bob") == second
+    assert await reopened.load("unknown") is None
+    if os.name == "posix":
+        assert (tmp_path / "alice.json").stat().st_mode & 0o077 == 0
+    with pytest.raises(ValueError):
+        await store.save("../outside", first)
+    (tmp_path / "alice.json").write_text("{")
+    with pytest.raises(ConfigStoreError):
+        await store.load("alice")
+
+
+async def test_settings_round_trip_and_search_key_fallback(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fields = {"model": "deepseek/test", "api_base": None}
+    async with web_client(config=None) as (client, _, store):
+        assert (await client.get("/settings")).json()["configured"] is False
+        response = await client.put("/settings", json={**fields, "api_key": "first-key"})
+        assert response.json() == dict(fields, configured=True, has_api_key=True, has_deepseek_api_key=True)
+        assert (await client.get("/settings")).json() == response.json()
+        await client.put("/settings", json={**fields, "api_key": "next-key"})
+        config = await store.load("local")
+        assert config.llm.api_key == "next-key" and config.deepseek_api_key == "first-key"
+        await client.put("/settings", json={**fields, "deepseek_api_key": None})
+        assert (await store.load("local")).deepseek_api_key == "next-key"
+
+
+async def test_settings_reject_unsafe_updates_without_leaking_keys(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    initial = SearchConfig(LLMConfig("openai/test", "old-secret"), "search-secret")
+    fields = {"model": "openai/another", "api_base": None}
+    async with web_client(initial) as (client, _, store):
+        for update in (
+            {"api_base": "https://other.example"},
+            {"model": "another/test"},
+            {"api_key": ""},
+            {"deepseek_api_key": None},
+            {"user_id": "bob", "api_key": "new-secret"},
+            {"api_key": ["new-secret"]},
+        ):
+            response = await client.put("/settings", json={**fields, **update})
+            assert response.status_code == 422
+            assert "secret" not in response.text
+        assert await store.load("local") == initial
+        response = await client.put("/settings", json={**fields, "api_base": "https://other.example",
+                                                       "api_key": "new-secret"})
+        assert response.status_code == 200 and "secret" not in response.text
+        assert (await store.load("local")).llm.api_key == "new-secret"

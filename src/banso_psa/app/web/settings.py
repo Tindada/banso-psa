@@ -1,0 +1,66 @@
+"""Local Web settings. Only the server chooses the user and reads stored keys."""
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.web.config_store import ConfigStore
+
+router = APIRouter()
+LOCAL_USER = "local"
+
+
+class SettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    model: str = Field(min_length=1)
+    api_base: str | None
+    api_key: str | None = Field(default=None, repr=False)
+    deepseek_api_key: str | None = Field(default=None, repr=False)
+
+    def merge(self, current: SearchConfig | None) -> SearchConfig:
+        key = self.api_key
+        search_key = self.deepseek_api_key
+        if current:
+            old = current.llm
+            if "api_key" not in self.model_fields_set:
+                # An unqualified model name does not identify its provider.
+                provider, separator, _ = self.model.partition("/")
+                same_provider = provider and separator and old.model.startswith(f"{provider}/")
+                if old.api_base != (self.api_base or None) or (old.model != self.model and not same_provider):
+                    raise HTTPException(422, "Provide a model key when changing provider or endpoint.")
+                key = old.api_key
+            if "deepseek_api_key" not in self.model_fields_set:
+                search_key = current.deepseek_api_key
+        if not key:
+            raise HTTPException(422, "A model API key is required.")
+        llm = LLMConfig(self.model, key, self.api_base)
+        try:
+            return SearchConfig(llm, search_key or "")
+        except ValueError:
+            raise HTTPException(422, "A DeepSeek search key is required for this model or endpoint.") from None
+
+
+def public_settings(config: SearchConfig | None) -> dict:
+    return {
+        "configured": config is not None,
+        "model": config.llm.model if config else None,
+        "api_base": config.llm.api_base if config else None,
+        "has_api_key": bool(config and config.llm.api_key),
+        "has_deepseek_api_key": bool(config and config.deepseek_api_key),
+    }
+
+
+@router.get("/settings")
+async def get_settings(request: Request):
+    store: ConfigStore = request.app.state.config_store
+    return public_settings(await store.load(LOCAL_USER))
+
+
+@router.put("/settings")
+async def put_settings(update: SettingsUpdate, request: Request):
+    store: ConfigStore = request.app.state.config_store
+    async with request.app.state.settings_lock:
+        config = update.merge(await store.load(LOCAL_USER))
+        await store.save(LOCAL_USER, config)
+    return public_settings(config)

@@ -3,11 +3,15 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from banso_psa.app import env
+from banso_psa.app.config import SearchConfig
+from banso_psa.app.web import settings
+from banso_psa.app.web.config_store import ConfigStoreError, JsonConfigStore
 from banso_psa.app.web.events import serialize_history, stream_events
 from banso_psa.app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
 
@@ -26,7 +30,17 @@ async def cleanup_loop(manager: SessionManager, stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    manager = SessionManager(env.load_search_config)
+    store = JsonConfigStore(Path("data/settings"))
+    app.state.config_store = store
+    app.state.settings_lock = asyncio.Lock()
+
+    async def get_config() -> SearchConfig:
+        config = await store.load(settings.LOCAL_USER)
+        if config is None:
+            raise HTTPException(503, "Configure the model and search keys via PUT /settings first.")
+        return config
+
+    manager = SessionManager(get_config)
     app.state.manager = manager
     stop = asyncio.Event()
     cleanup = asyncio.create_task(cleanup_loop(manager, stop))
@@ -41,7 +55,21 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(settings.router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.exception_handler(ConfigStoreError)
+async def store_error(request: Request, exc: ConfigStoreError):
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # FastAPI's default validation errors can include the entire input, including keys.
+    if request.scope.get("endpoint") is settings.put_settings:
+        return JSONResponse(status_code=422, content={"detail": "Invalid settings. Supply model and api_base."})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get("/", include_in_schema=False)
@@ -66,7 +94,7 @@ def session_errors():
     except ModuleNotFoundError as exc:
         raise HTTPException(503, "Start the server with --extra web --extra search.") from exc
     except ValueError as exc:
-        raise HTTPException(503, "Check the model and search settings in .env.") from exc
+        raise HTTPException(503, "Check the Web model and search settings.") from exc
 
 
 @app.post("/sessions", status_code=201)
