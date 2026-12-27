@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from banso_psa.core.config import AgentConfig
+from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.models import RunFinished, StepRecord, UsageStats
 from evaluation import batch
 
@@ -18,7 +18,7 @@ async def test_batch_resume_and_judge_format(tmp_path, monkeypatch, interrupt):
     }) + "\n" for i in (3, 9, 18)))
     (tmp_path / "source.json").write_text('{"answers_sha256": "abc"}')
     output = tmp_path / "run"
-    config = AgentConfig("fake")
+    config = SearchConfig(LLMConfig("fake"), "search-key")
     calls = []
     outcomes = iter(["completed", "interrupted", "max_steps", "completed"])
 
@@ -50,6 +50,7 @@ async def test_batch_resume_and_judge_format(tmp_path, monkeypatch, interrupt):
     assert calls == ["Q3", "Q9", "Q9", "Q18"]
     assert (output / "cases.jsonl").read_bytes() == cases.read_bytes()
     manifest = json.loads((output / "manifest.json").read_bytes())
+    assert manifest["model"] == "fake"
     assert manifest["selected_case_ids"] == [3, 9, 18]
     assert manifest["source"]["answers_sha256"] == "abc"
     rows = [json.loads(line) for line in (output / "results.jsonl").read_text().splitlines()]
@@ -69,7 +70,7 @@ def test_batch_main_translates_keyboard_interrupt(monkeypatch):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(batch, "batch", interrupted)
-    monkeypatch.setattr(batch.AgentConfig, "from_env", lambda **kwargs: AgentConfig("fake"))
+    monkeypatch.setattr(batch, "load_search_config", lambda: SearchConfig(LLMConfig("fake"), "search-key"))
     monkeypatch.setattr("sys.argv", ["batch", "--input", "cases", "--output", "out"])
     with pytest.raises(SystemExit) as exc:
         batch.main()

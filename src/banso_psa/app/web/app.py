@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from banso_psa.app import env
 from banso_psa.app.web.events import serialize_history, stream_events
 from banso_psa.app.web.sessions import SessionBusyError, SessionHistoryError, SessionManager
 
@@ -25,7 +26,7 @@ async def cleanup_loop(manager: SessionManager, stop: asyncio.Event) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    manager = SessionManager()
+    manager = SessionManager(env.load_search_config)
     app.state.manager = manager
     stop = asyncio.Event()
     cleanup = asyncio.create_task(cleanup_loop(manager, stop))

@@ -59,7 +59,6 @@ def parser_for(prog: str, description: str, *, interactive: bool = False) -> arg
     parser = argparse.ArgumentParser(prog=prog, description=description)
     if not interactive:
         parser.add_argument("task", help="Natural language task for the agent.")
-    parser.add_argument("--model", help="LiteLLM model name (overrides LLM_MODEL in .env).")
     parser.add_argument(
         "--max-steps", type=_positive_int, default=DEFAULT_MAX_STEPS,
         help="Maximum steps >= 1 (default: %(default)s).",

@@ -2,8 +2,8 @@ import argparse
 import asyncio
 import sys
 
+from banso_psa.app.env import load_llm_config, load_search_config
 from banso_psa.app.presets import open_browser_agent, open_search_agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, run_cli, with_starting_url
@@ -35,11 +35,10 @@ async def _run_cli(args: argparse.Namespace) -> int:
         print("--url and --headless require browser mode.", file=sys.stderr)
         return 2
     try:
-        config = AgentConfig.from_env(model=args.model)
         if args.mode == "browser":
-            context = open_browser_agent(config, args.max_steps, headless=args.headless)
+            context = open_browser_agent(load_llm_config(), args.max_steps, headless=args.headless)
         else:
-            context = open_search_agent(config, args.max_steps)
+            context = open_search_agent(load_search_config(), args.max_steps)
 
         async with context as agent:
             session = TraceSession.create(CLI_RUNS_DIR)

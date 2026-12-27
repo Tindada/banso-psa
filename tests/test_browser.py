@@ -18,7 +18,7 @@ from banso_psa.core import Agent, Executor
 from banso_psa.core.models import LLMResponse, StepRecord, ToolCall
 from banso_psa.core.trace import TraceSession, read_events
 from banso_psa.app import presets
-from banso_psa.core.config import AgentConfig
+from banso_psa.app.config import LLMConfig
 from banso_psa.app.cli import browser as cli
 from banso_psa.core.plugins.browser import mcp_backend
 from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
@@ -273,7 +273,7 @@ async def test_explicit_observation_history_after_navigation_failure(tmp_path, m
 @pytest.mark.parametrize("url,navigate", [(None, False), ("https://test.local", False), ("https://test.local", True)])
 async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, navigate):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("banso_psa.core.config.load_dotenv", lambda: None)
+    monkeypatch.setattr("banso_psa.app.env.load_dotenv", lambda: None)
     calls = []
 
     async def enter(self):
@@ -291,7 +291,8 @@ async def test_cli_only_navigates_on_model_request(tmp_path, monkeypatch, url, n
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
     monkeypatch.setattr(PlaywrightMCPBackend, "__aenter__", enter)
     monkeypatch.setattr(PlaywrightMCPBackend, "_call_mcp", request)
-    args = SimpleNamespace(model="fake", max_steps=2, headless=True, task="read", url=url)
+    monkeypatch.setenv("LLM_MODEL", "fake")
+    args = SimpleNamespace(max_steps=2, headless=True, task="read", url=url)
     assert await cli._run_cli(args) == 0
     assert calls == ([("browser_navigate", {"url": url})] if navigate else [])
     system, user = llm.seen_messages[0]
@@ -347,7 +348,7 @@ async def test_browser_session_keeps_connection_across_turns(tmp_path, monkeypat
     monkeypatch.setattr(PlaywrightMCPBackend, "__aexit__", exit_browser)
     llm = FakeLLM([LLMResponse(content="one"), LLMResponse(content="two")])
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
-    async with presets.open_browser_agent(AgentConfig("fake")) as agent:
+    async with presets.open_browser_agent(LLMConfig("fake")) as agent:
         session = TraceSession.create(tmp_path)
         await agent.run("open", session)
         await agent.run("continue", session)

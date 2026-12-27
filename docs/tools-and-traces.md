@@ -53,8 +53,12 @@ Use `read_events(session.path)` from `banso_psa.core.trace` for offline analysis
 Use `TraceSession.create(base_dir)` for a new conversation. To continue an existing search conversation, pass its directory to `TraceSession.load()` after the previous writer has closed.
 
 ```python
+from banso_psa.app.env import load_search_config
+from banso_psa.app.presets import open_search_agent
+from banso_psa.core.trace import TraceSession
+
 session = TraceSession.load(session_dir)
-async with open_search_agent(config) as agent:
+async with open_search_agent(load_search_config()) as agent:
     result = await agent.run("Continue the analysis.", session)
 ```
 

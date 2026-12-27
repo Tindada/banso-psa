@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.app.web import sessions
 from banso_psa.app.web.events import stream_events
 from banso_psa.core.agent import Agent
@@ -12,6 +13,10 @@ from banso_psa.core.executor import Executor
 from banso_psa.core.models import LLMResponse, RunFinished, RunStarted, StepRecord, ToolCall, ToolResult, UserMessage
 from banso_psa.core.trace import TraceWriteError
 from tests.fakes import FakeLLM, FakeProvider
+
+
+def fake_config():
+    return SearchConfig(LLMConfig("fake"), "search-key")
 
 
 @pytest.fixture
@@ -28,7 +33,7 @@ def closed_agents(monkeypatch, tmp_path):
         finally:
             closed.append(agent)
 
-    monkeypatch.setattr(sessions.AgentConfig, "from_env", lambda: sessions.AgentConfig("fake"))
+    monkeypatch.setattr("banso_psa.app.env.load_search_config", fake_config)
     monkeypatch.setattr(sessions, "open_search_agent", fake_search)
     return closed
 
@@ -39,7 +44,7 @@ async def run(manager, key, message):
 
 
 async def test_independent_conversations_and_cleanup(closed_agents):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     a = await manager.create()
     b = await manager.create()
     assert manager.list_sessions() == [b, a]
@@ -61,7 +66,7 @@ async def test_independent_conversations_and_cleanup(closed_agents):
 
 
 async def test_idle_session_cleanup(closed_agents):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     await run(manager, key, "hello")
     session = manager.get(key)
@@ -76,7 +81,7 @@ async def test_idle_session_cleanup(closed_agents):
 
 
 async def test_running_session_not_closed(closed_agents, monkeypatch):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     session = manager.get(key)
 
@@ -103,6 +108,23 @@ async def web_client():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             yield client, app.state.manager
+
+
+async def test_missing_config_allows_history_but_prevents_opening(closed_agents, monkeypatch):
+    manager = sessions.SessionManager(fake_config)
+    key = await manager.create()
+    await run(manager, key, "hello")
+    await manager.close_all()
+
+    def missing_config():
+        raise ValueError("missing key")
+
+    monkeypatch.setattr("banso_psa.app.env.load_search_config", missing_config)
+    async with web_client() as (client, _):
+        url = f"/sessions/{key}"
+        assert (await client.get(url)).json()["messages"]
+        assert (await client.post("/sessions")).status_code == 503
+        assert (await client.post(f"{url}/chat", json={"content": "again"})).status_code == 503
 
 
 async def test_session_routes(closed_agents):
@@ -334,7 +356,7 @@ async def test_trace_write_failure(closed_agents, monkeypatch, first_write):
 
 
 async def test_title_reads_only_metadata(closed_agents, monkeypatch):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     trace = manager.get(key).trace
     await run(manager, key, "问" * 40)
@@ -379,7 +401,7 @@ async def test_resume_after_restart(closed_agents):
 
 
 async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     await run(manager, key, "first")
     await manager.close(key)
@@ -407,7 +429,7 @@ async def test_concurrent_resume_opens_one_agent(closed_agents, monkeypatch):
 
 
 async def test_delete_saved_session(closed_agents):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     directory = manager.get(key).trace.session_dir
     await run(manager, key, "hello")
@@ -421,7 +443,7 @@ async def test_delete_saved_session(closed_agents):
 
 
 async def test_delete_blocks_resume(closed_agents, monkeypatch):
-    manager = sessions.SessionManager()
+    manager = sessions.SessionManager(fake_config)
     key = await manager.create()
     await run(manager, key, "hello")
     entered, release = asyncio.Event(), threading.Event()

@@ -1,11 +1,10 @@
 """Build agents and manage their session-scoped tools."""
 
-import os
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
+from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.agent import DEFAULT_MAX_STEPS, Agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
 from banso_psa.core.executor import Executor
 from banso_psa.core.llm.client import LLMClient
@@ -20,9 +19,13 @@ Use observe() to inspect the page.
 Only use element refs from the latest snapshot."""
 
 
+def _build_llm(config: LLMConfig) -> LLMClient:
+    return LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
+
+
 @asynccontextmanager
 async def open_search_agent(
-    config: AgentConfig,
+    config: SearchConfig,
     max_steps: int = DEFAULT_MAX_STEPS,
     *,
     on_step: Callable[[StepRecord], None] | None = None,
@@ -34,14 +37,8 @@ async def open_search_agent(
     from banso_psa.core.plugins.code.sdk.http import HttpSDK
     from banso_psa.core.plugins.code.sdk.pdf import PDFSDK
 
-    key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    if not key and config.model.startswith("deepseek/") and not config.api_base:
-        key = config.api_key
-    if not key:
-        raise ValueError("Set DEEPSEEK_API_KEY for web search.")
-
-    llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
-    async with DeepSeekSDK(key) as deepseek, HttpSDK() as http:
+    llm = _build_llm(config.llm)
+    async with DeepSeekSDK(config.deepseek_api_key) as deepseek, HttpSDK() as http:
         functions = {
             "search": deepseek.search,
             "fetch": deepseek.fetch,
@@ -62,7 +59,7 @@ async def open_search_agent(
 
 @asynccontextmanager
 async def open_browser_agent(
-    config: AgentConfig,
+    config: LLMConfig,
     max_steps: int = DEFAULT_MAX_STEPS,
     *,
     headless: bool = False,
@@ -70,7 +67,7 @@ async def open_browser_agent(
 ) -> AsyncGenerator[Agent, None]:
     from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
 
-    llm = LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
+    llm = _build_llm(config)
     async with PlaywrightMCPBackend(headless=headless) as browser:
         yield Agent(
             executor=Executor([browser]),

@@ -7,14 +7,15 @@ import re
 import shutil
 import stat
 import time
+from collections.abc import Callable
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from banso_psa.app.config import SearchConfig
 from banso_psa.app.presets import open_search_agent
 from banso_psa.core.agent import Agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.models import Event, RunFinished
 from banso_psa.core.trace import TraceSession
 
@@ -66,7 +67,8 @@ class WebSession:
 
 
 class SessionManager:
-    def __init__(self, runs_dir: str | Path = "runs/web"):
+    def __init__(self, get_config: Callable[[], SearchConfig], runs_dir: str | Path = "runs/web"):
+        self._get_config = get_config
         self._root = Path(runs_dir).absolute()
         self._sessions: dict[str, WebSession] = {}
         self._reserved: set[str] = set()
@@ -160,7 +162,7 @@ class SessionManager:
         return SessionSnapshot(trace.history, state, self.error(session_id))
 
     async def _open(self, trace: TraceSession | None = None) -> WebSession:
-        config = AgentConfig.from_env()
+        config = self._get_config()
         async with AsyncExitStack() as stack:
             agent = await stack.enter_async_context(open_search_agent(config))
             if trace is None:

@@ -36,13 +36,13 @@ Run `uv sync --extra search`, then reuse the same agent and session for each tur
 ```python
 import asyncio
 
+from banso_psa.app.env import load_search_config
 from banso_psa.app.presets import open_search_agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.trace import TraceSession
 
 
 async def main():
-    async with open_search_agent(AgentConfig.from_env()) as agent:
+    async with open_search_agent(load_search_config()) as agent:
         session = TraceSession.create()
         first = await agent.run("Store [3, 5, 7] in a Python variable named data.", session)
         if first.status == "completed":
@@ -53,7 +53,7 @@ async def main():
 asyncio.run(main())
 ```
 
-For browser tasks, use `open_browser_agent(config, headless=True)` from [the same module](src/banso_psa/app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
+For browser tasks, import `load_llm_config` from `banso_psa.app.env` and use `open_browser_agent(load_llm_config(), headless=True)` from [the same module](src/banso_psa/app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
 
 ## Reference
 

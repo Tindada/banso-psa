@@ -1,8 +1,8 @@
 import argparse
 import sys
 
+from banso_psa.app.env import load_search_config
 from banso_psa.app.presets import open_search_agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli
@@ -10,7 +10,7 @@ from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli
 
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
-        cfg = AgentConfig.from_env(model=args.model)
+        cfg = load_search_config()
         async with open_search_agent(cfg, args.max_steps, on_step=print_step) as agent:
             session = TraceSession.create(CLI_RUNS_DIR)
             result = await agent.run(args.task, session)

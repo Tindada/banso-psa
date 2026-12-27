@@ -5,10 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 
+from banso_psa.app.config import SearchConfig
+from banso_psa.app.env import load_search_config
 from banso_psa.app.presets import open_search_agent
 from banso_psa.app.stats import run_stats
 from banso_psa.core.agent import DEFAULT_MAX_STEPS
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.trace import TraceSession
 
 
@@ -28,7 +29,7 @@ def save_results(path: Path, rows: list[dict]) -> None:
 
 
 async def batch(
-    input_path: Path, output: Path, config: AgentConfig, max_steps: int, *, resume: bool = False
+    input_path: Path, output: Path, config: SearchConfig, max_steps: int, *, resume: bool = False
 ) -> int:
     if max_steps < 1:
         raise ValueError("--max-steps must be positive")
@@ -43,7 +44,7 @@ async def batch(
         "source": {"answers_sha256": source["answers_sha256"]},
         "cases_sha256": hashlib.sha256(data).hexdigest(),
         "selected_case_ids": [case["id"] for case in cases],
-        "model": config.model,
+        "model": config.llm.model,
         "max_steps": max_steps,
     }
     metadata = output / "manifest.json"
@@ -90,12 +91,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True, help="DeepSearchQA derived/cases_*.jsonl")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model")
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     try:
-        config = AgentConfig.from_env(model=args.model)
+        config = load_search_config()
         raise SystemExit(asyncio.run(batch(args.input, args.output, config, args.max_steps, resume=args.resume)))
     except KeyboardInterrupt:
         raise SystemExit(130)

@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from banso_psa.core import Agent, Executor, TraceSession
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.models import LLMResponse, StepRecord, ToolCall, ToolResult
 from banso_psa.core.trace import read_events
 
@@ -61,28 +60,6 @@ async def test_on_step_error_isolation(tmp_path, capsys):
     assert "UI print failed" in capsys.readouterr().err
     assert result.status == "completed"
     assert result.final_answer == "OK"
-
-
-def test_agent_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("banso_psa.core.config.load_dotenv", lambda: None)
-    monkeypatch.delenv("LLM_MODEL", raising=False)
-    monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.delenv("LLM_API_BASE", raising=False)
-
-    with pytest.raises(ValueError, match="LLM_MODEL"):
-        AgentConfig.from_env()
-
-    monkeypatch.setenv("LLM_MODEL", "openai/gpt-4o")
-    monkeypatch.setenv("LLM_API_KEY", "sk-test")
-    monkeypatch.setenv("LLM_API_BASE", "https://proxy.example/v1")
-
-    cfg = AgentConfig.from_env()
-    assert cfg.model == "openai/gpt-4o"
-    assert cfg.api_key == "sk-test"
-    assert cfg.api_base == "https://proxy.example/v1"
-
-    cfg_override = AgentConfig.from_env(model="anthropic/claude-sonnet-4-5")
-    assert cfg_override.model == "anthropic/claude-sonnet-4-5"
 
 
 async def test_agent_recovers_from_invalid_tool_json(tmp_path: Path) -> None:

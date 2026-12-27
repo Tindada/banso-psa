@@ -19,4 +19,6 @@ uv run --extra browser agent-chat browser --url https://news.ycombinator.com --h
 
 Chat keeps history and tool state until you enter `/exit` or press Ctrl+D. Omit `--headless` to watch Chrome.
 
-All three commands accept `--model` and `--max-steps` (default 20 per turn). Traces are saved to `runs/cli/<session_id>/events.jsonl`. Search and fetch charges are separate from the displayed model cost.
+All three commands read `LLM_MODEL` from the environment or `.env` and accept `--max-steps` (default 20 per turn). To override the model for one run on macOS or Linux, use `LLM_MODEL=deepseek/deepseek-flash uv run --extra search agent-chat`.
+
+Traces are saved to `runs/cli/<session_id>/events.jsonl`. Search and fetch charges are separate from the displayed model cost.

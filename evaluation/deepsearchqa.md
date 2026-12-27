@@ -43,6 +43,8 @@ The original comparison used [DeepSeek’s off-peak rates](https://api-docs.deep
 
 ## Run the benchmark
 
+Follow the [setup instructions](../README.md#quick-start) to configure the model and API keys. To use the model from the runs above, set `LLM_MODEL=deepseek/deepseek-flash` in `.env`.
+
 Run these commands from the banso-psa repository root. Adjust `eval_dir` to point to your banso-dsh checkout.
 
 The batch reads the answer hash from `source.json` and sends only the question to each fresh agent. Answering and judging incur API charges.
@@ -50,9 +52,11 @@ The batch reads the answer hash from `source.json` and sends only the question t
 ```bash
 eval_dir=../dsh/banso-dsh/evaluation
 run="$PWD/runs/deepsearchqa/sac_100_003"
+
 uv run --extra search python -m evaluation.batch \
-  --input "$eval_dir/data/deepsearchqa/derived/cases_100.jsonl" --output "$run" \
-  --model deepseek/deepseek-flash --max-steps 1000
+  --input "$eval_dir/data/deepsearchqa/derived/cases_100.jsonl" \
+  --output "$run" \
+  --max-steps 1000
 ```
 
 Add `--resume` to continue an interrupted batch with the same inputs, model and step limit. Recorded failures are kept.

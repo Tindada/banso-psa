@@ -1,8 +1,8 @@
 import argparse
 import sys
 
+from banso_psa.app.env import load_llm_config
 from banso_psa.app.presets import open_browser_agent
-from banso_psa.core.config import AgentConfig
 from banso_psa.core.trace import TraceSession
 
 from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli, with_starting_url
@@ -10,7 +10,7 @@ from .common import CLI_RUNS_DIR, parser_for, print_result, print_step, run_cli,
 
 async def _run_cli(args: argparse.Namespace) -> int:
     try:
-        cfg = AgentConfig.from_env(model=args.model)
+        cfg = load_llm_config()
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
