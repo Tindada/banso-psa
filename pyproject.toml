@@ -3,6 +3,7 @@ name = "banso-psa"
 version = "0.1.0"
 description = "Programmatic search agent with a Python sandbox and optional Playwright browser tools"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "litellm>=1.70.0",

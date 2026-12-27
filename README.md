@@ -1,8 +1,14 @@
 # Banso PSA
 
-Banso PSA (Programmatic Search Agent) writes and runs Python code in a persistent sandbox to search the web and analyze results. It can also control Chrome with Playwright. Use a single command, an interactive chat or the Python API.
+Banso PSA (Programmatic Search Agent) writes Python to call search tools and process their results in a persistent sandbox. In the example below, the model writes code to extract revenue figures from a web page and receives only the three matching lines.
+
+![Python calls search() and fetch(), filters the page for revenue figures, and prints three lines for the model.](docs/search-as-code.gif)
+
+On the same [100 DeepSearchQA questions](#deepsearchqa), Banso PSA scored **93.58% F1** vs. **88.99%** for Web Baseline and used **about 50% fewer tokens per question**.
 
 ## Quick start
+
+Use the web app, CLI or [Python API](#multi-turn-python-api). [Browser automation with Playwright](docs/cli.md) is still under development.
 
 Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Choose a model that supports tool calls. Web search and fetch require a DeepSeek key and are billed separately. If you use a `deepseek/` model at the default endpoint, you can reuse its key.
 
@@ -16,7 +22,9 @@ uv run --extra web --extra search agent-web
 
 Your browser opens [http://127.0.0.1:8000](http://127.0.0.1:8000). Open **Settings** at the bottom of the sidebar, enter your model and keys, then click **Save** and start a new chat.
 
-Keep the server local. It has no login and stores keys in plaintext in `data/settings/local.json`. Restarting preserves chat history but resets the Python sandbox.
+![Banso PSA home screen with a new chat asking about Lumen’s quarterly revenue.](docs/web-app.png)
+
+Keep the server local. It has no login and stores keys in plaintext in `data/settings/local.json`. See [Security and privacy](#security-and-privacy) before running tasks.
 
 Use `--no-open` to skip opening the browser, `--port 8080` to change the port, or `--reload` to restart on Python edits without opening another tab.
 
@@ -28,14 +36,14 @@ See [CLI commands](docs/cli.md) for single tasks and interactive chat.
 
 ## DeepSearchQA
 
-Banso PSA used the Search as Code preset to answer the same 100 questions as Web Baseline. Changes are relative to Web Baseline.
+Both systems answered the same 100 questions. Changes are relative to Web Baseline.
 
-| Version | F1 | Fully correct | Cached input / question | Uncached input / question | Total tokens / question |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Web Baseline | 88.99% | 75% | 1,111,615 | 56,453 | 1,177,989 |
-| Banso PSA `887b438` | **93.58%** (+4.59 pp) | **84%** (+9 pp) | 554,486 (-50.12%) | 27,296 (-51.65%) | 590,885 (-49.84%) |
+| Version | F1 | Fully correct | Cached input tokens / question | Uncached input tokens / question |
+| --- | ---: | ---: | ---: | ---: |
+| Web Baseline | 88.99% | 75% | 1,111,615 | 56,453 |
+| Banso PSA `887b438` | **93.58%** (+4.59 pp) | **84%** (+9 pp) | 554,486 (-50.12%) | 27,296 (-51.65%) |
 
-See [benchmark details](evaluation/deepsearchqa.md) for the previous run, retry settings and reproduction steps.
+See [benchmark details](evaluation/deepsearchqa.md) for output and total token counts, the previous run, retry settings and reproduction steps.
 
 ## Multi-turn Python API
 
@@ -66,5 +74,16 @@ For browser tasks, import `load_llm_config` from `banso_psa.app.env` and use `op
 ## Reference
 
 - [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay.
-- Run only one server process per trace directory. Keep `runs/web/<session_id>/events.jsonl` private because it contains prompts and tool output.
+- Run only one server process per trace directory.
 - Run `uv run pytest` for core tests or `uv run --all-extras pytest` for the full suite.
+
+## Security and privacy
+
+- Keep the web app on `127.0.0.1` and protect `.env` and `data/settings/`.
+- The sandbox’s `get()` can reach local and private services. Restrict network access as needed.
+- Untrusted pages can mislead the agent. Use a low-privilege browser account.
+- Model providers receive prompts and tool results. DeepSeek receives search queries and `fetch()` URLs. Review `runs/` and `.playwright-mcp/` for sensitive data before sharing.
+
+## License
+
+Banso PSA is licensed under the [MIT License](LICENSE).

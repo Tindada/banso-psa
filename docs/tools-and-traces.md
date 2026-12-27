@@ -62,6 +62,8 @@ async with open_search_agent(load_search_config()) as agent:
     result = await agent.run("Continue the analysis.", session)
 ```
 
-Each search agent starts a fresh Python sandbox. If its first task uses a nonempty history, the agent records a reset notice with the same `run_id` as the task. The model receives the notice as a separate user message. Later turns replay it in place. Opening the trace alone writes nothing.
+Each search agent starts a fresh Python sandbox. Restarting the web server preserves chat history but resets the sandbox, including variables and in-memory files.
+
+If the agent’s first task uses a nonempty history, the agent records a reset notice with the same `run_id` as the task. The model receives the notice as a separate user message. Later turns replay it in place. Opening the trace alone writes nothing.
 
 Loading keeps runs with a `run_finished` event, including interrupted runs. It skips unfinished runs and leaves their records on disk. New events append to the same `events.jsonl`. A missing file, invalid event or missing final newline raises an error.
