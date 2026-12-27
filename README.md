@@ -1,6 +1,6 @@
 # Banso PSA
 
-Banso PSA (Programmatic Search Agent) writes Python to call search tools and process their results in a persistent sandbox. In the example below, the model writes code to extract revenue figures from a web page and receives only the three matching lines.
+Banso PSA (Programmatic Search Agent) gives the model a persistent Python sandbox for web research. By writing code to search, filter and summarize results, the model controls what enters its context.
 
 ![Python calls search() and fetch(), filters the page for revenue figures, and prints three lines for the model.](docs/search-as-code.gif)
 
