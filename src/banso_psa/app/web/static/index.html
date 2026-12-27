@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>Banso PSA</title>
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/markdown.css?v=7">
   <link rel="stylesheet" href="/static/steps.css?v=5">
@@ -73,6 +73,15 @@
       <fieldset disabled autocapitalize="none" spellcheck="false">
         <label for="model">Model</label>
         <input id="model" pattern=".*\S.*" placeholder="provider/model" required>
+        <label for="reasoning-effort">Reasoning Effort</label>
+        <select id="reasoning-effort" aria-describedby="effort-hint">
+          <option value="">Default</option>
+          <option value="none">Off</option>
+          <option value="low">Low</option>
+          <option value="high">High</option>
+          <option value="max">Max</option>
+        </select>
+        <small id="effort-hint">Supported levels depend on the model and provider.</small>
         <label for="api-base">API Base <span>Optional</span></label>
         <input id="api-base" type="url" placeholder="Default endpoint">
         <label for="api-key">API Key</label>
@@ -93,6 +102,6 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="/static/app.js?v=21"></script>
+  <script type="module" src="/static/app.js?v=22"></script>
 </body>
 </html>

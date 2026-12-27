@@ -41,10 +41,12 @@ class LLMClient:
         api_base: str | None = None,
         timeout: float = 60.0,
         num_retries: int = 3,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.model = model
         self.api_key = api_key
         self.api_base = api_base
+        self.reasoning_effort = reasoning_effort
         self.timeout = timeout
         self.num_retries = num_retries
 
@@ -61,6 +63,8 @@ class LLMClient:
             "timeout": self.timeout,
             "num_retries": self.num_retries,
         }
+        if self.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.reasoning_effort
         if tools:
             kwargs["tools"] = tools
         if self.api_key:

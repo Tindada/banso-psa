@@ -21,6 +21,10 @@ async def test_user_settings_persist_separately(tmp_path):
         assert (tmp_path / "alice.json").stat().st_mode & 0o077 == 0
     with pytest.raises(ValueError):
         await store.save("../outside", first)
+    (tmp_path / "alice.json").write_text(
+        '{"llm":{"model":"deepseek/test","api_key":"first"},"deepseek_api_key":"first"}'
+    )
+    assert await store.load("alice") == first
     (tmp_path / "alice.json").write_text("{")
     with pytest.raises(ConfigStoreError):
         await store.load("alice")
@@ -32,7 +36,7 @@ async def test_settings_round_trip_and_search_key_fallback(tmp_path, monkeypatch
     async with web_client(config=None) as (client, _, store):
         assert (await client.get("/settings")).json()["configured"] is False
         response = await client.put("/settings", json={**fields, "api_key": "first-key"})
-        assert response.json() == dict(fields, configured=True, has_api_key=True, has_deepseek_api_key=True)
+        assert response.json() == dict(fields, reasoning_effort=None, configured=True, has_api_key=True, has_deepseek_api_key=True)
         assert (await client.get("/settings")).json() == response.json()
         await client.put("/settings", json={**fields, "api_key": "next-key"})
         config = await store.load("local")
@@ -49,6 +53,7 @@ async def test_settings_reject_unsafe_updates_without_leaking_keys(tmp_path, mon
         for update in (
             {"api_base": "https://other.example"},
             {"model": "another/test"},
+            {"reasoning_effort": "invalid-secret"},
             {"api_key": ""},
             {"deepseek_api_key": None},
             {"user_id": "bob", "api_key": "new-secret"},
@@ -62,3 +67,22 @@ async def test_settings_reject_unsafe_updates_without_leaking_keys(tmp_path, mon
                                                        "api_key": "new-secret"})
         assert response.status_code == 200 and "secret" not in response.text
         assert (await store.load("local")).llm.api_key == "new-secret"
+
+
+async def test_reasoning_effort_updates(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fields = {"model": "openai/test", "api_base": None}
+    async with web_client() as (client, _, _):
+        async def update(**changes):
+            response = await client.put("/settings", json={**fields, **changes})
+            assert response.status_code == 200
+            return response.json()["reasoning_effort"]
+
+        assert await update(api_key="key", reasoning_effort="none") == "none"
+        assert (await client.get("/settings")).json()["reasoning_effort"] == "none"
+        assert await update() == "none"
+        assert await update(reasoning_effort=None) is None
+        assert await update(reasoning_effort="high") == "high"
+        assert await update(model="openai/other") is None
+        assert await update(reasoning_effort="max") == "max"
+        assert await update(api_base="https://example.org", api_key="new") is None

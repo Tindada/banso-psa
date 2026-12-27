@@ -1,4 +1,4 @@
-import { initSettings } from "./settings.js?v=2";
+import { initSettings } from "./settings.js?v=3";
 import { renderMarkdown } from "./markdown.js?v=2";
 import { retry, subscribe, watch } from "./events.js?v=2";
 import { liveSteps, renderSteps } from "./steps.js?v=7";

@@ -14,9 +14,10 @@ def test_env_precedence(tmp_path, monkeypatch):
     load = env.load_dotenv
     monkeypatch.setattr(env, "load_dotenv", lambda: load(path))
     monkeypatch.setenv("LLM_MODEL", " environment ")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", " low ")
     monkeypatch.setenv("DEEPSEEK_API_KEY", " search-key ")
     assert env.load_search_config() == SearchConfig(
-        LLMConfig("environment", "file-key", "https://proxy.example/v1"), "search-key"
+        LLMConfig("environment", "file-key", "https://proxy.example/v1", reasoning_effort="low"), "search-key"
     )
 
 
@@ -27,7 +28,9 @@ def test_missing_model_and_optional_provider_key(monkeypatch):
     with pytest.raises(ValueError, match="LLM_MODEL"):
         env.load_llm_config()
     monkeypatch.setenv("LLM_MODEL", "openai/gpt-4o")
-    assert env.load_llm_config().api_key is None
+    monkeypatch.setenv("LLM_REASONING_EFFORT", " ")
+    config = env.load_llm_config()
+    assert config.api_key is None and config.reasoning_effort is None
 
 
 def test_direct_deepseek_key_fallback_and_redaction():

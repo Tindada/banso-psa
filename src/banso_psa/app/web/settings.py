@@ -15,26 +15,34 @@ class SettingsUpdate(BaseModel):
 
     model: str = Field(min_length=1)
     api_base: str | None
+    reasoning_effort: str | None = None
     api_key: str | None = Field(default=None, repr=False)
     deepseek_api_key: str | None = Field(default=None, repr=False)
 
     def merge(self, current: SearchConfig | None) -> SearchConfig:
+        effort = self.reasoning_effort
         key = self.api_key
         search_key = self.deepseek_api_key
         if current:
             old = current.llm
+            same_endpoint = old.api_base == (self.api_base or None)
+            if "reasoning_effort" not in self.model_fields_set and same_endpoint and old.model == self.model:
+                effort = old.reasoning_effort
             if "api_key" not in self.model_fields_set:
                 # An unqualified model name does not identify its provider.
                 provider, separator, _ = self.model.partition("/")
                 same_provider = provider and separator and old.model.startswith(f"{provider}/")
-                if old.api_base != (self.api_base or None) or (old.model != self.model and not same_provider):
+                if not same_endpoint or (old.model != self.model and not same_provider):
                     raise HTTPException(422, "Provide a model key when changing provider or endpoint.")
                 key = old.api_key
             if "deepseek_api_key" not in self.model_fields_set:
                 search_key = current.deepseek_api_key
         if not key:
             raise HTTPException(422, "A model API key is required.")
-        llm = LLMConfig(self.model, key, self.api_base)
+        try:
+            llm = LLMConfig(self.model, key, self.api_base, reasoning_effort=effort)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         try:
             return SearchConfig(llm, search_key or "")
         except ValueError:
@@ -46,6 +54,7 @@ def public_settings(config: SearchConfig | None) -> dict:
         "configured": config is not None,
         "model": config.llm.model if config else None,
         "api_base": config.llm.api_base if config else None,
+        "reasoning_effort": config.llm.reasoning_effort if config else None,
         "has_api_key": bool(config and config.llm.api_key),
         "has_deepseek_api_key": bool(config and config.deepseek_api_key),
     }

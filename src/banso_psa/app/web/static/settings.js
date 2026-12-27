@@ -2,6 +2,7 @@ const dialog = document.querySelector("#settings");
 const form = dialog.querySelector("form");
 const fields = form.querySelector("fieldset");
 const model = form.querySelector("#model");
+const effort = form.querySelector("#reasoning-effort");
 const base = form.querySelector("#api-base");
 const key = form.querySelector("#api-key");
 const search = form.querySelector("#search-key");
@@ -65,6 +66,7 @@ export function initSettings(api) {
       if (!dialog.open) return;
       showState(data);
       model.value = data.model ?? "deepseek/deepseek-flash";
+      effort.value = data.reasoning_effort ?? "";
       base.value = data.api_base || "";
       updateFields();
       fields.disabled = save.disabled = false;
@@ -75,11 +77,18 @@ export function initSettings(api) {
     }
   }
 
-  fields.oninput = updateFields;
+  fields.oninput = event => {
+    if (event.target === model || event.target === base) effort.value = "";
+    updateFields();
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (save.disabled) return;
-    const update = { model: model.value.trim(), api_base: base.value.trim() || null };
+    const update = {
+      model: model.value.trim(),
+      api_base: base.value.trim() || null,
+      reasoning_effort: effort.value || null
+    };
     if ((key.required && !key.value.trim()) || (search.required && !search.value.trim())) {
       status.textContent = "Enter the required API keys.";
       return;

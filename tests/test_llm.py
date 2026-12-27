@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import litellm
 import pytest
 from pydantic import ValidationError
 
@@ -13,7 +14,7 @@ def tool_call(call_id, name, arguments):
 
 @pytest.fixture
 def complete(monkeypatch):
-    async def run(*calls):
+    async def run(*calls, effort=None):
         message = SimpleNamespace(content="Testing", tool_calls=calls)
         raw = SimpleNamespace(
             choices=[SimpleNamespace(message=message)],
@@ -25,9 +26,17 @@ def complete(monkeypatch):
         )
         monkeypatch.setattr("banso_psa.core.llm.client.litellm.acompletion", AsyncMock(return_value=raw))
         monkeypatch.setattr("banso_psa.core.llm.client.litellm.completion_cost", lambda **_: 0.0)
-        return await LLMClient(model="deepseek/deepseek-flash").complete(messages=[], tools=[])
+        client = LLMClient(model="deepseek/deepseek-flash", reasoning_effort=effort)
+        return await client.complete(messages=[], tools=[])
 
     return run
+
+
+async def test_default_and_disabled_reasoning(complete):
+    await complete()
+    assert "reasoning_effort" not in litellm.acompletion.await_args.kwargs
+    await complete(effort="none")
+    assert litellm.acompletion.await_args.kwargs["reasoning_effort"] == "none"
 
 
 async def test_llm_usage(complete):

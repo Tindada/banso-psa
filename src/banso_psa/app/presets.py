@@ -20,7 +20,12 @@ Only use element refs from the latest snapshot."""
 
 
 def _build_llm(config: LLMConfig) -> LLMClient:
-    return LLMClient(model=config.model, api_key=config.api_key, api_base=config.api_base)
+    return LLMClient(
+        model=config.model,
+        api_key=config.api_key,
+        api_base=config.api_base,
+        reasoning_effort=config.reasoning_effort,
+    )
 
 
 @asynccontextmanager

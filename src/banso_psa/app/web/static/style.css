@@ -92,9 +92,10 @@ article[data-role="user"] { margin-left: auto; width: fit-content; max-width: 86
 #settings label span, #settings small { color: var(--muted); font-weight: 400; font-size: 13px; }
 #settings label span { float: right; }
 #settings small:not(:empty) { display: block; margin-top: 5px; }
-#settings input:not([type=checkbox]) { display: block; width: 100%; border: 1px solid #cddad4; border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
+#settings :is(input:not([type=checkbox]), select) { display: block; width: 100%; border: 1px solid #cddad4; border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
+#settings select { background: white; }
 #settings input:disabled { background: #f2f5f2; }
-#settings input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings :is(input, select):focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 #settings #reuse-option { font-weight: 400; cursor: pointer; }
 #settings #reuse-option[hidden] { display: none; }
 #reuse { margin: 0 5px 0 0; width: 16px; height: 16px; vertical-align: middle; accent-color: var(--accent); }
@@ -105,6 +106,6 @@ article[data-role="user"] { margin-left: auto; width: fit-content; max-width: 86
 .settings-actions button[type=submit]:hover { background: #084c42; }
 @media (max-width: 720px) {
   #settings form { padding: 16px 18px 18px; }
-  #settings input:not([type=checkbox]) { font-size: 16px; }
+  #settings :is(input:not([type=checkbox]), select) { font-size: 16px; }
   #settings button, #open-settings, #setup button { min-height: 44px; }
 }

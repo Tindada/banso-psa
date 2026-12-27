@@ -13,6 +13,7 @@ def load_llm_config() -> LLMConfig:
         model=os.getenv("LLM_MODEL", ""),
         api_key=os.getenv("LLM_API_KEY"),
         api_base=os.getenv("LLM_API_BASE"),
+        reasoning_effort=os.getenv("LLM_REASONING_EFFORT"),
     )
 
 
