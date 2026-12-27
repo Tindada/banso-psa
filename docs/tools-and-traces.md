@@ -37,6 +37,8 @@ Implement [`ToolProvider`](../src/banso_psa/core/tools.py) and register the inst
 
 ## Traces
 
+The web app writes to `runs/web/<session_id>/events.jsonl`. Run only one server process per trace directory.
+
 The CLI writes to `runs/cli/<session_id>/events.jsonl`. The Python API defaults to `runs/<session_id>/events.jsonl`. DeepSearchQA writes to `<output>/traces/<session_id>/events.jsonl`. Each run shares one `run_id` across its events, in order.
 
 1. A `user` event with `source="user"` stores the task. An optional `user` event with `source="app"` immediately before it stores a resume notice. Older events without a source default to `"user"`.

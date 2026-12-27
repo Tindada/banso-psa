@@ -69,13 +69,9 @@ async def main():
 asyncio.run(main())
 ```
 
-For browser tasks, import `load_llm_config` from `banso_psa.app.env` and use `open_browser_agent(load_llm_config(), headless=True)` from [the same module](src/banso_psa/app/presets.py) and include any starting URL in the first task. Use a fresh agent and trace for each independent conversation. To continue a saved search conversation, see [Resuming a trace](docs/tools-and-traces.md#resuming-a-trace).
+For browser tasks, import `load_llm_config` from `banso_psa.app.env` and `open_browser_agent` from [`banso_psa.app.presets`](src/banso_psa/app/presets.py). Call `open_browser_agent(load_llm_config(), headless=True)` and include any starting URL in the first task.
 
-## Reference
-
-- [Tools and traces](docs/tools-and-traces.md) covers the sandbox, network access, custom tools and event replay.
-- Run only one server process per trace directory.
-- Run `uv run pytest` for core tests or `uv run --all-extras pytest` for the full suite.
+Use a fresh agent and trace for each independent conversation. See [Tools and traces](docs/tools-and-traces.md) for sandbox behavior, network access, custom tools and how to [resume a saved search conversation](docs/tools-and-traces.md#resuming-a-trace).
 
 ## Security and privacy
 
@@ -83,6 +79,11 @@ For browser tasks, import `load_llm_config` from `banso_psa.app.env` and use `op
 - The sandbox’s `get()` can reach local and private services. Restrict network access as needed.
 - Untrusted pages can mislead the agent. Use a low-privilege browser account.
 - Model providers receive prompts and tool results. DeepSeek receives search queries and `fetch()` URLs. Review `runs/` and `.playwright-mcp/` for sensitive data before sharing.
+
+## References
+
+- Perplexity’s [Search as Code](https://www.perplexity.ai/hub/blog/rethinking-search-as-code-generation) describes how models can write code to tailor a search strategy to each question.
+- The [Web Baseline in banso-dsh](https://github.com/Tindada/banso-dsh/tree/dev/evaluation/bundles/web-baseline) uses the native `web_search` and `web_fetch` tools from [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness).
 
 ## License
 
