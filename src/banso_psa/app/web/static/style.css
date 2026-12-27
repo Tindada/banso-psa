@@ -25,7 +25,7 @@ header { padding-left: 8px; letter-spacing: -.02em; }
 body:has(#sidebar[open]) #open { display: none; }
 #create { margin: 22px 0 16px; background: white; border: 1px solid var(--border); color: var(--accent); font-size: 14px; justify-content: start; padding-left: 12px; }
 #create:hover { border-color: #a8c5bb; }
-nav { overflow-y: auto; font-size: 14px; }
+nav { flex: 1; overflow-y: auto; font-size: 14px; }
 nav div { display: flex; align-items: center; border-radius: 10px; margin-bottom: 3px; }
 nav div:hover { background: #e8eeea; }
 nav div:has([aria-current=true]) { background: #dcece5; color: var(--accent); font-weight: 600; }
@@ -60,17 +60,51 @@ article { margin-bottom: 30px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .author { font-size: 14px; font-weight: 650; margin-bottom: 8px; }
 article[data-role="user"] { margin-left: auto; width: fit-content; max-width: 86%; background: #e6f1eb; padding: 10px 17px; border-radius: 18px 18px 5px 18px; }
 
-form { display: flex; align-items: end; gap: 12px; background: white; border: 1px solid #d1ded8; border-radius: 25px; padding: 10px 10px 10px 20px; box-shadow: 0 4px 18px #183c310a; flex: none; margin: 10px 0 auto; }
-form:focus-within { border-color: #479888; box-shadow: 0 0 0 3px #11695b0c; }
-textarea { flex: 1; min-width: 0; font: inherit; line-height: 24px; padding: 8px 0; color: inherit; border: 0; outline: none; resize: none; max-height: 24dvh; }
-textarea::placeholder { color: #687b75; }
-form button { background: var(--accent); color: white; border-radius: 50%; width: 40px; height: 40px; }
-form button:hover { background: #084c42; }
-form button[type="button"] { background: var(--error); }
-form button[type="button"] svg { display: none; }
-form button[type="button"]::before { content: ""; background: currentColor; width: 13px; height: 13px; border-radius: 2px; }
+#composer { display: flex; align-items: end; gap: 12px; background: white; border: 1px solid #d1ded8; border-radius: 25px; padding: 10px 10px 10px 20px; box-shadow: 0 4px 18px #183c310a; flex: none; margin: 10px 0 auto; }
+#composer:focus-within { border-color: #479888; box-shadow: 0 0 0 3px #11695b0c; }
+#composer textarea { flex: 1; min-width: 0; font: inherit; line-height: 24px; padding: 8px 0; color: inherit; border: 0; outline: none; resize: none; max-height: 24dvh; }
+#composer textarea::placeholder { color: #687b75; }
+#composer button { background: var(--accent); color: white; border-radius: 50%; width: 40px; height: 40px; }
+#composer button:hover { background: #084c42; }
+#composer button[type="button"] { background: var(--error); }
+#composer button[type="button"] svg { display: none; }
+#composer button[type="button"]::before { content: ""; background: currentColor; width: 13px; height: 13px; border-radius: 2px; }
 @media (max-width: 850px) {
   main { padding: 56px 0 18px; }
   #sidebar[open]:not(:modal) + main { padding-top: 18px; }
   #messages { padding-top: 0; }
+}
+
+/* Settings */
+#sidebar footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+#open-settings { width: 100%; justify-content: start; gap: 10px; padding-left: 12px; font-size: 14px; font-weight: 550; }
+#setup { text-align: center; font-size: 14px; color: var(--muted); }
+#setup button { display: inline-flex; color: var(--accent); font-weight: 600; }
+#settings { width: min(440px, 100vw - 28px); max-width: none; max-height: calc(100dvh - 28px); padding: 0; border: 0; border-radius: 20px; color: inherit; box-shadow: 0 18px 70px #132c2833; overscroll-behavior: contain; }
+#settings::backdrop { background: #132c2859; }
+#settings form { padding: 20px 24px 22px; font-size: 14px; line-height: 1.5; }
+.settings-heading, .settings-actions { display: flex; align-items: center; justify-content: space-between; }
+.settings-heading button { color: var(--muted); margin-right: -9px; }
+#settings h2 { margin: 0; font-size: 22px; letter-spacing: -.025em; }
+#settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+#settings h3 { margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--border); font-size: 16px; }
+#settings label { display: block; margin: 14px 0 6px; font-weight: 600; }
+#settings label span, #settings small { color: var(--muted); font-weight: 400; font-size: 13px; }
+#settings label span { float: right; }
+#settings small:not(:empty) { display: block; margin-top: 5px; }
+#settings input:not([type=checkbox]) { display: block; width: 100%; border: 1px solid #cddad4; border-radius: 10px; padding: 10px 12px; font: inherit; color: inherit; }
+#settings input:disabled { background: #f2f5f2; }
+#settings input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings #reuse-option { font-weight: 400; cursor: pointer; }
+#settings #reuse-option[hidden] { display: none; }
+#reuse { margin: 0 5px 0 0; width: 16px; height: 16px; vertical-align: middle; accent-color: var(--accent); }
+#settings-status:not(:empty) { color: var(--error); margin-top: 14px; }
+.settings-actions { justify-content: flex-end; gap: 8px; margin-top: 22px; }
+.settings-actions button { padding: 10px 18px; font-weight: 600; }
+.settings-actions button[type=submit] { color: white; background: var(--accent); }
+.settings-actions button[type=submit]:hover { background: #084c42; }
+@media (max-width: 720px) {
+  #settings form { padding: 16px 18px 18px; }
+  #settings input:not([type=checkbox]) { font-size: 16px; }
+  #settings button, #open-settings, #setup button { min-height: 44px; }
 }

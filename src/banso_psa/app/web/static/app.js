@@ -1,8 +1,9 @@
+import { initSettings } from "./settings.js?v=2";
 import { renderMarkdown } from "./markdown.js?v=2";
 import { retry, subscribe, watch } from "./events.js?v=2";
 import { liveSteps, renderSteps } from "./steps.js?v=7";
 
-const form = document.querySelector("form");
+const form = document.querySelector("#composer");
 const input = document.querySelector("textarea");
 const send = form.querySelector("button");
 const messages = document.querySelector("#messages");
@@ -32,6 +33,12 @@ async function api(path, options) {
   }
   return data;
 }
+
+const settings = initSettings(api);
+document.querySelector("#open-settings").onclick = () => {
+  if (mobile.matches) sidebar.close();
+  settings.open();
+};
 
 function resetSidebar() {
   sidebar.close();
@@ -340,6 +347,10 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   const content = input.value.trim();
   if (!content || send.disabled || send.type !== "submit") return;
+  if (!settings.configured) {
+    settings.open();
+    return;
+  }
   if (!active) {
     await updateSessions(newSession);
     if (!active) return;

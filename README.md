@@ -4,19 +4,27 @@ Banso PSA (Programmatic Search Agent) writes and runs Python code in a persisten
 
 ## Quick start
 
-Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Copy [`.env.example`](.env.example) to `.env` and set `LLM_MODEL` and `LLM_API_KEY` for a model that supports tool calls. Set `LLM_API_BASE` for a custom endpoint.
+Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Choose a model that supports tool calls. Web search and fetch require a DeepSeek key and are billed separately. If you use a `deepseek/` model at the default endpoint, you can reuse its key.
 
-Set `DEEPSEEK_API_KEY` for search and fetch. A `deepseek/` model using the default endpoint can reuse `LLM_API_KEY`. Search and fetch charges are separate from the displayed model cost.
+### Web app
+
+Run this command from the project root.
 
 ```bash
 uv run --extra web --extra search agent-web
 ```
 
-The default browser opens [http://127.0.0.1:8000](http://127.0.0.1:8000) on startup. Use `--no-open` to skip this, `--port 8080` to change the port, or `--reload` to restart on Python edits without opening another tab.
+Your browser opens [http://127.0.0.1:8000](http://127.0.0.1:8000). Open **Settings** at the bottom of the sidebar, enter your model and keys, then click **Save** and start a new chat.
 
-Restarting the server keeps your chat history but resets the Python sandbox.
+Keep the server local. It has no login and stores keys in plaintext in `data/settings/local.json`. Restarting preserves chat history but resets the Python sandbox.
 
-For single tasks and interactive terminal chat, see [CLI commands](docs/cli.md).
+Use `--no-open` to skip opening the browser, `--port 8080` to change the port, or `--reload` to restart on Python edits without opening another tab.
+
+### CLI and evaluation
+
+Copy [`.env.example`](.env.example) to `.env`. Set `LLM_MODEL` and `LLM_API_KEY`, plus `LLM_API_BASE` for a custom endpoint. Set `DEEPSEEK_API_KEY` if search needs a separate key.
+
+See [CLI commands](docs/cli.md) for single tasks and interactive chat.
 
 ## DeepSearchQA
 
