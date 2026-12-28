@@ -9,7 +9,6 @@ from banso_psa.core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
 from banso_psa.core.executor import Executor
 from banso_psa.core.llm.client import LLMClient
 from banso_psa.core.models import StepRecord
-from banso_psa.core.plugins.code.prompts import SEARCH_PROMPT
 
 SANDBOX_RESET = "The Python sandbox was reset before this turn. Earlier variables and files are unavailable."
 
@@ -35,6 +34,7 @@ async def open_search_agent(
     *,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
+    from banso_psa.core.plugins.code.prompts import SEARCH_PROMPT
     from banso_psa.core.plugins.code.provider import CodeToolProvider
     from banso_psa.core.plugins.code.runtime import MontyRuntime
     from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
