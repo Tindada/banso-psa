@@ -1,13 +1,5 @@
 from .runtime import EXEC_TIMEOUT, MAX_FILE_BYTES, MAX_OUTPUT, SDK_TIMEOUT
 
-ENVIRONMENT = """You have access to a persistent Python environment through exec(code).
-
-Each exec call continues in the same Python workspace. A function defined in one call can operate on data collected in earlier calls.
-
-Within a single execution, your code can search the web, select URLs from the results, fetch those pages, and process their contents.
-
-The Python workspace is separate from your conversation context. For example, you can store an entire document in Python, print a few passages, and still have the full document available for later queries."""
-
 SDK_REFERENCE = '''The following SDK functions are already defined in the Python environment and can be called directly without imports.
 
 SearchResult describes a plain dictionary. Access fields with result["title"].
@@ -66,24 +58,29 @@ async def read_pdf(content: bytes) -> list[str]:
     ...
 ```'''
 
-SDK_CONSTRAINTS = """Independent SDK calls can run concurrently using asyncio.gather().
-search() and fetch() share a limit of 8 concurrent requests. get() has a separate limit of 8.
+SDK_CONSTRAINTS = """Use asyncio.gather() for independent requests.
+search() and fetch() share a limit of 8 concurrent requests.
+get() has a separate limit of 8.
 asyncio.gather() does not support keyword arguments, including return_exceptions.
-SDK calls may raise exceptions. Each coroutine can catch its own exceptions.
+SDK calls may raise exceptions. Handle them within each coroutine.
 
 Cite sources in your final answer."""
 
-SEARCH_PROMPT = "\n\n".join((ENVIRONMENT, SDK_REFERENCE, SDK_CONSTRAINTS))
+SEARCH_PROMPT = "\n\n".join((SDK_REFERENCE, SDK_CONSTRAINTS))
 
 EXEC_DESCRIPTION = (
-    "Execute Python code in Monty, which implements a subset of Python and its standard library. "
-    "Variables, functions, and files persist across calls within this session. "
-    "The private in-memory filesystem supports open() and pathlib.Path, "
-    f"has a capacity of {MAX_FILE_BYTES // 1_000_000} MB, and starts in /.\n\n"
-    f"Printed output is returned to the conversation and truncated at {MAX_OUTPUT:,} characters per call. "
-    "Expression results are ignored. Execution errors are reported.\n\n"
+    "Execute Python code in a persistent Monty environment. "
+    "Monty implements a subset of Python and its standard library. "
+    "Variables, functions and files persist across calls within this session. "
+    "Use open() or pathlib.Path to read and write files in a private in-memory filesystem "
+    f"({MAX_FILE_BYTES // 1_000_000} MB total). The working directory is /.\n\n"
+    "Use Python to inspect, filter, transform and aggregate stored data. "
+    "Use print() to bring selected data into your conversation context. "
+    "Other intermediate values stay in the Python environment. "
+    "Expression results are ignored.\n\n"
     "Top-level await and asyncio.gather() are supported. "
     "Network access is only available through the provided SDK. "
+    f"Output is truncated at {MAX_OUTPUT:,} characters per call. "
     f"Async SDK calls share a {SDK_TIMEOUT}-second deadline from the start of each exec. "
     "Exceeding it raises TimeoutError and preserves session state. "
     f"Each exec has a hard timeout of {EXEC_TIMEOUT} seconds."
