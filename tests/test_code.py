@@ -190,3 +190,46 @@ async def test_session_loss_stops_run(tmp_path):
     summary = await Agent(Executor([provider]), llm).run("task", TraceSession.create(tmp_path))
     assert summary.status == "failed" and "worker lost" in summary.error
     session.feed_run.assert_awaited_once()
+
+
+async def test_html_and_url_helpers_across_executions():
+    async with MontyRuntime.open() as runtime:
+        ok, output = await runtime.execute("""
+import html
+import urllib.parse
+from urllib.parse import urljoin, urlparse, urlsplit, parse_qs, parse_qsl
+assert html.escape('<a href="x">') == '&lt;a href=&quot;x&quot;&gt;'
+assert urllib.parse.quote('a b/c') == 'a%20b/c'
+assert urllib.parse.unquote('%E4%B8%AD') == '中'
+assert urllib.parse.quote_plus('a +') == 'a+%2B'
+assert urllib.parse.unquote_plus('a+%2B') == 'a +'
+query = urllib.parse.urlencode({'tag': ['a b', 'c']}, doseq=True)
+url = urljoin('https://example.org/a/', '../b?' + query)
+""")
+        assert ok, output.content
+        ok, output = await runtime.execute("""
+assert html.unescape('a&amp;b') == 'a&b'
+assert urlparse(url).netloc == 'example.org'
+parts = urlsplit(url)
+assert parts.path == '/b'
+assert parse_qs(parts.query) == {'tag': ['a b', 'c']}
+assert parse_qsl(parts.query) == [('tag', 'a b'), ('tag', 'c')]
+print(url)
+""")
+        assert ok, output.content
+        assert output.content == "https://example.org/b?tag=a+b&tag=c\n"
+        assert "sdk_calls" not in output.meta
+
+
+async def test_urllib_request_is_not_exposed():
+    async with MontyRuntime.open() as runtime:
+        ok, output = await runtime.execute("import urllib.request")
+        assert not ok and "ModuleNotFoundError" in output.content
+
+
+async def test_external_calls_share_session_suspension_limit():
+    async with MontyRuntime.open() as runtime:
+        ok, output = await runtime.execute('import html\nfor _ in range(5000): html.unescape("&amp;")')
+        assert ok, output.content
+        ok, output = await runtime.execute('for _ in range(5001): html.escape("<")')
+        assert not ok and "suspension limit 10000 exceeded" in output.content

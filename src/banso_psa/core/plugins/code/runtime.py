@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from pydantic_monty import AsyncMonty, AsyncMontySession, MontyRuntimeError, MontySyntaxError, OSAccess
 
+from .external_modules import EXTERNAL_MODULES
 from .sdk_calls import SDKCall, wrap_sdk_functions
 
 MAX_OUTPUT = 15_000
@@ -58,10 +59,10 @@ class MontyRuntime:
             "max_feed_duration_secs": 5.0,
             "max_memory": 64_000_000,
             "max_recursion_depth": 100,
-            "max_suspensions": 1000,
+            "max_suspensions": 10_000,
         }
         async with AsyncMonty() as pool:
-            async with pool.checkout(limits=limits) as session:
+            async with pool.checkout(limits=limits, external_modules=EXTERNAL_MODULES) as session:
                 yield cls(session, functions or {})
 
     async def execute(self, code: str) -> tuple[bool, Output]:

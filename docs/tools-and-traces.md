@@ -16,6 +16,10 @@ The [search CLI](../src/banso_psa/app/cli/search.py) exposes a single tool, `exe
 | `open()` and `pathlib.Path` | Read and write files in a private 50 MB in-memory filesystem for this session. |
 | `print(value)` | Sends standard output to the model. Long output is truncated while the original variables remain intact. |
 
+Inside `exec`, `import html` provides `escape` and `unescape`. `urllib.parse` provides `quote`, `quote_plus`, `unquote`, `unquote_plus`, `urlencode`, `urljoin`, `urlparse`, `urlsplit`, `parse_qs` and `parse_qsl`. Parsed URLs retain tuple fields such as `.netloc`, `.path` and `.query`. Derived properties and methods such as `.hostname` and `.geturl()` are unavailable. The sandbox does not expose `urllib.request`.
+
+These [host functions](../src/banso_psa/core/plugins/code/external_modules.py) share Monty's 10,000-suspension budget per session with SDK calls, filesystem operations and other host interactions. Each host function call counts toward the limit, including calls inside loops. The helpers do not appear in `sdk_calls`.
+
 `read_excel()` and `read_pdf()` each parse one file at a time per session in a separate process. Both raise on invalid files or limits (5 MB input, 8 MB JSON output, 10 seconds per parse). Workbooks are limited to 50 MB declared uncompressed size and 100,000 cells across sheets. PDFs must be unencrypted and have at most 500 pages.
 
 `get()` uses `HTTP_PROXY` or `HTTPS_PROXY` according to the URL scheme at each hop. It connects directly if the corresponding variable is unset. It ignores `NO_PROXY` and `ALL_PROXY`. Local and private addresses are reachable when the host or proxy allows them.
