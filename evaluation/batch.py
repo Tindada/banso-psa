@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from banso_psa.app.config import SearchConfig
@@ -28,11 +29,33 @@ def save_results(path: Path, rows: list[dict]) -> None:
     temp.replace(path)
 
 
+async def answer_case(case: dict, output: Path, config: SearchConfig, max_steps: int) -> dict:
+    async with open_search_agent(config, max_steps) as agent:
+        session = TraceSession.create(output / "traces")
+        result = await agent.run(case["question"], session)
+
+    status: str = result.status
+    if status == "completed":
+        status = "ok" if (result.final_answer or "").strip() else "empty_answer"
+    return {
+        "id": case["id"],
+        "answer_type": case["answer_type"],
+        "status": status,
+        "raw_answer": result.final_answer,
+        "session_id": session.session_id,
+        "error": result.error,
+        **run_stats(session.history, result),
+    }
+
+
 async def batch(
-    input_path: Path, output: Path, config: SearchConfig, max_steps: int, *, resume: bool = False
+    input_path: Path, output: Path, config: SearchConfig, max_steps: int, *,
+    resume: bool = False, concurrency: int = 1,
 ) -> int:
     if max_steps < 1:
         raise ValueError("--max-steps must be positive")
+    if type(concurrency) is not int or concurrency < 1:
+        raise ValueError("--concurrency must be a positive integer")
     data = input_path.read_bytes()
     cases = read_rows(data)
     if not cases or any(not case["question"].strip() or not case["category"]
@@ -46,6 +69,7 @@ async def batch(
         "selected_case_ids": [case["id"] for case in cases],
         "model": config.llm.model,
         "max_steps": max_steps,
+        "concurrency": concurrency,
     }
     metadata = output / "manifest.json"
     snapshot = output / "cases.jsonl"
@@ -54,7 +78,7 @@ async def batch(
         if json.loads(metadata.read_bytes()) != manifest or snapshot.read_bytes() != data:
             raise ValueError("Cannot resume with different inputs or configuration")
         rows = read_rows(results.read_bytes())
-        if [r["id"] for r in rows] != manifest["selected_case_ids"][:len(rows)]:
+        if not {r["id"] for r in rows}.issubset(manifest["selected_case_ids"]):
             raise ValueError("Saved results do not match the selection")
     else:
         output.mkdir(parents=True)
@@ -63,27 +87,36 @@ async def batch(
         results.touch()
         rows = []
 
-    for case in cases[len(rows):]:
-        print(f"[{len(rows) + 1}/{len(cases)}] Case {case['id']}", flush=True)
-        async with open_search_agent(config, max_steps) as agent:
-            session = TraceSession.create(output / "traces")
-            result = await agent.run(case["question"], session)
+    completed = {row["id"]: row for row in rows}
+    pending = (case for case in cases if case["id"] not in completed)
+    started = time.monotonic()
 
-        status: str = result.status
-        if status == "completed":
-            status = "ok" if (result.final_answer or "").strip() else "empty_answer"
-        rows.append({
-            "id": case["id"],
-            "answer_type": case["answer_type"],
-            "status": status,
-            "raw_answer": result.final_answer,
-            "session_id": session.session_id,
-            "error": result.error,
-            **run_stats(session.history, result),
-        })
-        save_results(results, rows)
-        print(f"  {status}, {result.duration_s:.1f}s", flush=True)
-    print(f"{sum(r['status'] == 'ok' for r in rows)}/{len(rows)} answered. Results in {results}")
+    async def worker() -> None:
+        for case in pending:
+            print(f"Starting case {case['id']}", flush=True)
+            row = await answer_case(case, output, config, max_steps)
+            # No await between updating the shared results and replacing the checkpoint.
+            completed[case["id"]] = row
+            save_results(results, [completed[i] for i in manifest["selected_case_ids"] if i in completed])
+            print(f"[{len(completed)}/{len(cases)}] Case {case['id']}: "
+                  f"{row['status']}, {row['duration_s']:.1f}s", flush=True)
+
+    worker_count = min(concurrency, len(cases) - len(rows))
+    if worker_count <= 1:
+        await worker()
+    else:
+        workers = [asyncio.create_task(worker()) for _ in range(worker_count)]
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+
+    answered = sum(r["status"] == "ok" for r in completed.values())
+    cumulative = sum(r["duration_s"] for r in completed.values())
+    print(f"{answered}/{len(cases)} answered. Results in {results}")
+    print(f"Elapsed this invocation: {time.monotonic() - started:.1f}s; cumulative case time: {cumulative:.1f}s")
     return 0
 
 
@@ -92,11 +125,14 @@ def main() -> None:
     parser.add_argument("--input", type=Path, required=True, help="DeepSearchQA derived/cases_*.jsonl")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
+    parser.add_argument("--concurrency", type=int, default=1, help="Maximum simultaneous cases (default: 1)")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     try:
         config = load_search_config()
-        raise SystemExit(asyncio.run(batch(args.input, args.output, config, args.max_steps, resume=args.resume)))
+        raise SystemExit(asyncio.run(batch(
+            args.input, args.output, config, args.max_steps, resume=args.resume, concurrency=args.concurrency,
+        )))
     except KeyboardInterrupt:
         raise SystemExit(130)
     except (KeyError, ValueError, OSError) as exc:

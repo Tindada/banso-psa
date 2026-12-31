@@ -86,10 +86,15 @@ run="$PWD/runs/deepsearchqa/sac_100_004"
 uv run --extra search python -m evaluation.batch \
   --input "$eval_dir/data/deepsearchqa/derived/cases_100.jsonl" \
   --output "$run" \
-  --max-steps 1000
+  --max-steps 1000 \
+  --concurrency 8
 ```
 
-Add `--resume` to continue an interrupted batch with the same inputs, model and step limit. Recorded failures are kept.
+`--concurrency 8` runs up to eight questions at once. Omit it for serial execution. Use one batch process per output directory.
+
+To resume, add `--resume` with the same inputs, model, step limit and concurrency. The batch skips saved results, including failures, and restarts unfinished questions.
+
+The summary shows elapsed time for this invocation and cumulative time across all saved results.
 
 Each row in `results.jsonl` contains `id`, `answer_type`, `status`, `raw_answer`, `session_id` and `error`, plus per-run `steps`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cost_usd` and `duration_s`. Find each trace at `traces/<session_id>/events.jsonl`.
 
