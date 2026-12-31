@@ -1,5 +1,8 @@
+import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
@@ -11,6 +14,7 @@ from banso_psa.app.cli import search
 from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.models import LLMResponse, ToolCall, UserMessage
 from banso_psa.core.plugins.code.runtime import MontyRuntime
+from banso_psa.core.plugins.code.sdk import deepseek
 from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
 from banso_psa.core.trace import TraceSession
 
@@ -94,6 +98,96 @@ async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
                 assert "secret" not in output.content
             ok, output = await runtime.execute('print(await search("none"))')
             assert ok and output.content == "[]\n"
+
+
+@pytest.fixture
+def retry_sleep(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(deepseek, "asyncio", SimpleNamespace(Semaphore=asyncio.Semaphore, sleep=sleep))
+    monkeypatch.setattr(deepseek, "random", SimpleNamespace(random=lambda: 0.25))
+    return sleep
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+async def test_fetch_retries_http_status_with_retry_after(status, monkeypatch, retry_sleep):
+    requests = []
+
+    async def send(self, request, **kwargs):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return httpx.Response(status, headers={"Retry-After": "7"}, request=request)
+        return httpx.Response(200, json={"content": "ok"}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    async with DeepSeekSDK("secret") as sdk:
+        assert await sdk.fetch(HIT["url"]) == "ok"
+    assert requests == [{"url": HIT["url"]}] * 2
+    retry_sleep.assert_awaited_once_with(7)
+
+
+@pytest.mark.parametrize("failures, delays, message", [
+    ([429] * 4, [1.25, 2.25, 4.25], "search failed (HTTP 429)"),
+    ([429, httpx.ConnectError, httpx.ConnectTimeout, httpx.ConnectError],
+     [1.25, 2.25, 4.25], "search request failed or timed out"),
+    ([404], [], "search failed (HTTP 404)"),
+    ([httpx.ReadTimeout], [], "search request failed or timed out"),
+    ([httpx.WriteError], [], "search request failed or timed out"),
+])
+async def test_search_retry_limit_and_errors(failures, delays, message, monkeypatch, retry_sleep):
+    pending = iter(failures)
+
+    async def send(self, request, **kwargs):
+        failure = next(pending)
+        if isinstance(failure, int):
+            return httpx.Response(failure, headers={"Retry-After": "invalid"}, text="secret", request=request)
+        raise failure("secret")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    async with DeepSeekSDK("secret") as sdk:
+        with pytest.raises(RuntimeError) as exc:
+            await sdk.search("topic")
+    assert str(exc.value) == message
+    assert not list(pending)
+    assert retry_sleep.await_args_list == [call(delay) for delay in delays]
+
+
+def test_retry_after_http_date(monkeypatch):
+    clock = Mock()
+    clock.now.return_value = datetime(1994, 11, 6, 8, 49, tzinfo=UTC)
+    monkeypatch.setattr(deepseek, "datetime", clock)
+    assert deepseek._retry_delay(0, "Sun, 06 Nov 1994 08:49:37 GMT") == 37
+    assert deepseek._retry_delay(0, "Sun, 06 Nov 1994 08:48:37 GMT") == 0
+    assert deepseek._retry_delay(0, "0") == 0
+
+
+async def test_backoff_releases_slot_and_propagates_cancellation(monkeypatch, retry_sleep):
+    waiting = asyncio.Event()
+    calls = []
+
+    async def send(self, request, **kwargs):
+        calls.append(request.url.path)
+        if request.url.path.endswith("/fetch"):
+            return httpx.Response(429, request=request)
+        return httpx.Response(200, json={"results": []}, request=request)
+
+    async def sleep(delay):
+        waiting.set()
+        await asyncio.Event().wait()
+
+    retry_sleep.side_effect = sleep
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    async with DeepSeekSDK("secret") as sdk:
+        sdk._slots = asyncio.Semaphore(1)
+        task = asyncio.create_task(sdk.fetch(HIT["url"]))
+        try:
+            async with asyncio.timeout(2):
+                await waiting.wait()
+                assert await sdk.search("topic") == []
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert calls == ["/v1/tools/fetch", "/v1/tools/search"]
 
 
 async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatch):

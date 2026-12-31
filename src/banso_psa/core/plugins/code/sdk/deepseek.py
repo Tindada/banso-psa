@@ -1,10 +1,31 @@
 """DeepSeek web tools."""
 
 import asyncio
+import random
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
+
+MAX_RETRIES = 3
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+def _retry_delay(attempt: int, retry_after: str | None) -> float:
+    if retry_after:
+        value = retry_after.strip()
+        try:
+            if value.isascii() and value.isdigit():
+                return float(int(value))
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            return max(0.0, (when - datetime.now(UTC)).total_seconds())
+        except (ValueError, OverflowError):
+            pass
+    return 2**attempt + random.random()
 
 
 class SearchResult(BaseModel):
@@ -37,22 +58,32 @@ class DeepSeekSDK:
         await self._client.aclose()
 
     async def _post(self, tool: str, **payload) -> dict:
-        async with self._slots:
+        for attempt in range(MAX_RETRIES + 1):
+            retry_after = None
             try:
-                response = await self._client.post(
-                    f"https://api.deepseek.com/v1/tools/{tool}",
-                    headers={"Authorization": f"Bearer {self._key}"},
-                    json=payload,
-                    timeout=20,
-                )
+                async with self._slots:
+                    response = await self._client.post(
+                        f"https://api.deepseek.com/v1/tools/{tool}",
+                        headers={"Authorization": f"Bearer {self._key}"},
+                        json=payload,
+                        timeout=20,
+                    )
                 response.raise_for_status()
                 data = response.json()
+                break
             except httpx.HTTPStatusError as exc:
-                raise RuntimeError(f"{tool} failed (HTTP {exc.response.status_code})") from None
+                status = exc.response.status_code
+                if status not in RETRYABLE_STATUS or attempt == MAX_RETRIES:
+                    raise RuntimeError(f"{tool} failed (HTTP {status})") from None
+                retry_after = exc.response.headers.get("Retry-After")
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if attempt == MAX_RETRIES:
+                    raise RuntimeError(f"{tool} request failed or timed out") from None
             except httpx.RequestError:
                 raise RuntimeError(f"{tool} request failed or timed out") from None
             except ValueError:
                 raise RuntimeError(f"{tool} returned invalid JSON") from None
+            await asyncio.sleep(_retry_delay(attempt, retry_after))
         if not isinstance(data, dict):
             raise RuntimeError(f"Invalid {tool} response")
         return data
