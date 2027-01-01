@@ -20,9 +20,9 @@ from banso_psa.core.trace import TraceSession, read_events
 from banso_psa.app import presets
 from banso_psa.app.config import LLMConfig
 from banso_psa.app.cli import browser as cli
-from banso_psa.core.plugins.browser import mcp_backend
-from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
-from banso_psa.core.plugins.browser.tools import validate_tool_call
+from banso_psa.plugins.browser import mcp_backend
+from banso_psa.plugins.browser.mcp_backend import PlaywrightMCPBackend
+from banso_psa.plugins.browser.tools import validate_tool_call
 
 from .fakes import FakeLLM
 

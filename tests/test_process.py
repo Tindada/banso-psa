@@ -7,7 +7,7 @@ import warnings
 
 import pytest
 
-from banso_psa.core.plugins.code.process import run_isolated
+from banso_psa.plugins.code.process import run_isolated
 
 
 def _noisy_parser():

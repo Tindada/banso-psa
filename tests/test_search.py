@@ -12,11 +12,11 @@ pytest.importorskip("pydantic_monty")
 from banso_psa.app import presets
 from banso_psa.app.cli import search
 from banso_psa.core.models import LLMResponse, ToolCall, UserMessage
-from banso_psa.core.plugins.code.runtime import MontyRuntime
-from banso_psa.core.plugins.code.sdk import web
-from banso_psa.core.plugins.code.sdk.adapters.deepseek import DeepSeekAdapter
-from banso_psa.core.plugins.code.sdk.web import WebSDK
 from banso_psa.core.trace import TraceSession
+from banso_psa.plugins.code.runtime import MontyRuntime
+from banso_psa.plugins.code.sdk import web
+from banso_psa.plugins.code.sdk.adapters.deepseek import DeepSeekAdapter
+from banso_psa.plugins.code.sdk.web import WebSDK
 
 from .fakes import FakeLLM, fake_config
 

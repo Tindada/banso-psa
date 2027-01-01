@@ -6,8 +6,8 @@ import pytest
 openpyxl = pytest.importorskip("openpyxl")
 pytest.importorskip("pydantic_monty")
 
-from banso_psa.core.plugins.code.runtime import MontyRuntime
-from banso_psa.core.plugins.code.sdk import excel
+from banso_psa.plugins.code.runtime import MontyRuntime
+from banso_psa.plugins.code.sdk import excel
 
 
 @pytest.fixture

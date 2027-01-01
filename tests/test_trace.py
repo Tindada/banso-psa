@@ -25,7 +25,7 @@ def test_metadata(tmp_path):
 
 async def test_step_latency_in_milliseconds(tmp_path, monkeypatch):
     now = 10.0
-    monkeypatch.setattr("banso_psa.core.trace.recorder.time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr("banso_psa.core.trace.time", SimpleNamespace(perf_counter=lambda: now))
     session = TraceSession.create(tmp_path)
     async with session.step("run", 1):
         now += 0.125

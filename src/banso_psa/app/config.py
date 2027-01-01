@@ -57,7 +57,7 @@ class SearchConfig:
     fetch: WebAPIConfig
 
     def __post_init__(self) -> None:
-        from banso_psa.core.plugins.code.sdk.adapters import FETCH_ADAPTERS, SEARCH_ADAPTERS
+        from banso_psa.plugins.code.sdk.adapters import FETCH_ADAPTERS, SEARCH_ADAPTERS
 
         if self.search.provider not in SEARCH_ADAPTERS:
             raise ValueError("Unsupported search provider.")

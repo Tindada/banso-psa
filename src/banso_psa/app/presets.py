@@ -5,9 +5,9 @@ from contextlib import asynccontextmanager
 
 from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.agent import DEFAULT_MAX_STEPS, Agent
-from banso_psa.core.context.builder import SYSTEM_PROMPT, SimpleContextBuilder
+from banso_psa.core.context import SYSTEM_PROMPT, SimpleContextBuilder
 from banso_psa.core.executor import Executor
-from banso_psa.core.llm.client import LLMClient
+from banso_psa.core.llm import LLMClient
 from banso_psa.core.models import StepRecord
 
 SANDBOX_RESET = "The Python sandbox was reset before this turn. Earlier variables and files are unavailable."
@@ -34,14 +34,14 @@ async def open_search_agent(
     *,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
-    from banso_psa.core.plugins.code.prompts import SEARCH_PROMPT
-    from banso_psa.core.plugins.code.provider import CodeToolProvider
-    from banso_psa.core.plugins.code.runtime import MontyRuntime
-    from banso_psa.core.plugins.code.sdk.adapters import FETCH_ADAPTERS, SEARCH_ADAPTERS
-    from banso_psa.core.plugins.code.sdk.excel import ExcelSDK
-    from banso_psa.core.plugins.code.sdk.http import HttpSDK
-    from banso_psa.core.plugins.code.sdk.pdf import PDFSDK
-    from banso_psa.core.plugins.code.sdk.web import WebSDK
+    from banso_psa.plugins.code.prompts import SEARCH_PROMPT
+    from banso_psa.plugins.code.provider import CodeToolProvider
+    from banso_psa.plugins.code.runtime import MontyRuntime
+    from banso_psa.plugins.code.sdk.adapters import FETCH_ADAPTERS, SEARCH_ADAPTERS
+    from banso_psa.plugins.code.sdk.excel import ExcelSDK
+    from banso_psa.plugins.code.sdk.http import HttpSDK
+    from banso_psa.plugins.code.sdk.pdf import PDFSDK
+    from banso_psa.plugins.code.sdk.web import WebSDK
 
     llm = _build_llm(config.llm)
     search = SEARCH_ADAPTERS[config.search.provider](api_key=config.search.api_key, api_base=config.search.api_base)
@@ -73,7 +73,7 @@ async def open_browser_agent(
     headless: bool = False,
     on_step: Callable[[StepRecord], None] | None = None,
 ) -> AsyncGenerator[Agent, None]:
-    from banso_psa.core.plugins.browser.mcp_backend import PlaywrightMCPBackend
+    from banso_psa.plugins.browser.mcp_backend import PlaywrightMCPBackend
 
     llm = _build_llm(config)
     async with PlaywrightMCPBackend(headless=headless) as browser:

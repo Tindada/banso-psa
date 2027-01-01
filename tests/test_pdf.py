@@ -7,8 +7,8 @@ pytest.importorskip("pydantic_monty")
 
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from banso_psa.core.plugins.code.runtime import MontyRuntime
-from banso_psa.core.plugins.code.sdk import pdf
+from banso_psa.plugins.code.runtime import MontyRuntime
+from banso_psa.plugins.code.sdk import pdf
 
 
 def make_pdf(*texts, encrypted=False):

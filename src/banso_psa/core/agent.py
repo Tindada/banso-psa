@@ -7,13 +7,13 @@ import traceback
 import uuid
 from typing import TYPE_CHECKING, Callable
 
-from banso_psa.core.context.builder import ContextBuilder, SimpleContextBuilder
+from banso_psa.core.context import ContextBuilder, SimpleContextBuilder
 from banso_psa.core.executor import Executor
 from banso_psa.core.models import RunFinished, RunStarted, RunStatus, StepRecord, UserMessage
 from banso_psa.core.trace import TraceSession, TraceWriteError
 
 if TYPE_CHECKING:
-    from banso_psa.core.llm.client import LLMClient
+    from banso_psa.core.llm import LLMClient
 
 DEFAULT_MAX_STEPS = 20
 

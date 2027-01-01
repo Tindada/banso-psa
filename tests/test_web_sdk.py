@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from banso_psa.core.plugins.code.sdk.adapters.deepseek import DeepSeekAdapter
-from banso_psa.core.plugins.code.sdk.web import WebSDK
+from banso_psa.plugins.code.sdk.adapters.deepseek import DeepSeekAdapter
+from banso_psa.plugins.code.sdk.web import WebSDK
 
 
 HIT = {

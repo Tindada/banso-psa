@@ -5,7 +5,7 @@ import litellm
 import pytest
 from pydantic import ValidationError
 
-from banso_psa.core.llm.client import LLMClient
+from banso_psa.core.llm import LLMClient
 
 
 def tool_call(call_id, name, arguments):
@@ -24,8 +24,8 @@ def complete(monkeypatch):
                 prompt_tokens_details=SimpleNamespace(cached_tokens=7),
             ),
         )
-        monkeypatch.setattr("banso_psa.core.llm.client.litellm.acompletion", AsyncMock(return_value=raw))
-        monkeypatch.setattr("banso_psa.core.llm.client.litellm.completion_cost", lambda **_: 0.0)
+        monkeypatch.setattr("banso_psa.core.llm.litellm.acompletion", AsyncMock(return_value=raw))
+        monkeypatch.setattr("banso_psa.core.llm.litellm.completion_cost", lambda **_: 0.0)
         client = LLMClient(model="deepseek/deepseek-flash", reasoning_effort=effort)
         return await client.complete(messages=[], tools=[])
 
