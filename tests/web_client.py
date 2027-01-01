@@ -2,9 +2,10 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 
-FAKE_CONFIG = SearchConfig(LLMConfig("fake", "model-key"), "search-key")
+TOOLS = WebAPIConfig("deepseek", "search-key")
+FAKE_CONFIG = SearchConfig(LLMConfig("fake", "model-key"), TOOLS, TOOLS)
 
 
 @asynccontextmanager

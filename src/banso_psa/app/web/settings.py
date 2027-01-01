@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 from banso_psa.app.web.config_store import ConfigStore
 
 router = APIRouter()
@@ -36,17 +36,19 @@ class SettingsUpdate(BaseModel):
                     raise HTTPException(422, "Provide a model key when changing provider or endpoint.")
                 key = old.api_key
             if "deepseek_api_key" not in self.model_fields_set:
-                search_key = current.deepseek_api_key
+                search_key = current.search.api_key
         if not key:
             raise HTTPException(422, "A model API key is required.")
         try:
             llm = LLMConfig(self.model, key, self.api_base, reasoning_effort=effort)
+            if not search_key and llm.model.startswith("deepseek/") and not llm.api_base:
+                search_key = llm.api_key
+            if not search_key:
+                raise ValueError("A DeepSeek search key is required for this model or endpoint.")
+            tools = WebAPIConfig(provider="deepseek", api_key=search_key)
+            return SearchConfig(llm=llm, search=tools, fetch=tools)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        try:
-            return SearchConfig(llm, search_key or "")
-        except ValueError:
-            raise HTTPException(422, "A DeepSeek search key is required for this model or endpoint.") from None
 
 
 def public_settings(config: SearchConfig | None) -> dict:
@@ -56,7 +58,7 @@ def public_settings(config: SearchConfig | None) -> dict:
         "api_base": config.llm.api_base if config else None,
         "reasoning_effort": config.llm.reasoning_effort if config else None,
         "has_api_key": bool(config and config.llm.api_key),
-        "has_deepseek_api_key": bool(config and config.deepseek_api_key),
+        "has_deepseek_api_key": bool(config and config.search.api_key),
     }
 
 

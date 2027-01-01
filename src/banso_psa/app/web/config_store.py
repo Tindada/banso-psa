@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Protocol
 
-from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 
 
 class ConfigStore(Protocol):
@@ -37,7 +37,7 @@ class JsonConfigStore:
             llm = LLMConfig(**data["llm"])
             if not llm.api_key:
                 raise ValueError("Missing model key.")
-            return SearchConfig(llm, data["deepseek_api_key"])
+            return SearchConfig(llm, WebAPIConfig(**data["search"]), WebAPIConfig(**data["fetch"]))
         except FileNotFoundError:
             return None
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:

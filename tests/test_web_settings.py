@@ -2,15 +2,15 @@ import os
 
 import pytest
 
-from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 from banso_psa.app.web.config_store import ConfigStoreError, JsonConfigStore
-from tests.web_client import web_client
+from tests.web_client import FAKE_CONFIG, web_client
 
 
 async def test_user_settings_persist_separately(tmp_path):
     store = JsonConfigStore(tmp_path)
-    first = SearchConfig(LLMConfig("deepseek/test", "first"))
-    second = SearchConfig(LLMConfig("openai/test", "second"), "search")
+    first = FAKE_CONFIG
+    second = SearchConfig(LLMConfig("openai/test", "second"), first.search, WebAPIConfig("deepseek", "fetch"))
     await store.save("alice", first)
     await store.save("bob", second)
     reopened = JsonConfigStore(tmp_path)
@@ -21,13 +21,10 @@ async def test_user_settings_persist_separately(tmp_path):
         assert (tmp_path / "alice.json").stat().st_mode & 0o077 == 0
     with pytest.raises(ValueError):
         await store.save("../outside", first)
-    (tmp_path / "alice.json").write_text(
-        '{"llm":{"model":"deepseek/test","api_key":"first"},"deepseek_api_key":"first"}'
-    )
-    assert await store.load("alice") == first
-    (tmp_path / "alice.json").write_text("{")
-    with pytest.raises(ConfigStoreError):
-        await store.load("alice")
+    for invalid in ("{", "{}"):
+        (tmp_path / "alice.json").write_text(invalid)
+        with pytest.raises(ConfigStoreError):
+            await store.load("alice")
 
 
 async def test_settings_round_trip_and_search_key_fallback(tmp_path, monkeypatch):
@@ -40,14 +37,16 @@ async def test_settings_round_trip_and_search_key_fallback(tmp_path, monkeypatch
         assert (await client.get("/settings")).json() == response.json()
         await client.put("/settings", json={**fields, "api_key": "next-key"})
         config = await store.load("local")
-        assert config.llm.api_key == "next-key" and config.deepseek_api_key == "first-key"
+        assert config.llm.api_key == "next-key" and config.search.api_key == "first-key"
         await client.put("/settings", json={**fields, "deepseek_api_key": None})
-        assert (await store.load("local")).deepseek_api_key == "next-key"
+        config = await store.load("local")
+        assert config.search == config.fetch == WebAPIConfig("deepseek", "next-key")
 
 
 async def test_settings_reject_unsafe_updates_without_leaking_keys(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    initial = SearchConfig(LLMConfig("openai/test", "old-secret"), "search-secret")
+    tools = WebAPIConfig("deepseek", "search-secret")
+    initial = SearchConfig(LLMConfig("openai/test", "old-secret"), tools, tools)
     fields = {"model": "openai/another", "api_base": None}
     async with web_client(initial) as (client, _, store):
         for update in (
@@ -56,6 +55,8 @@ async def test_settings_reject_unsafe_updates_without_leaking_keys(tmp_path, mon
             {"reasoning_effort": "invalid-secret"},
             {"api_key": ""},
             {"deepseek_api_key": None},
+            {"search": {"api_base": "https://other.example"}},
+            {"fetch": {"provider": "other"}},
             {"user_id": "bob", "api_key": "new-secret"},
             {"api_key": ["new-secret"]},
         ):

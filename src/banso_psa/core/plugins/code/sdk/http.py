@@ -1,4 +1,4 @@
-"""Direct HTTP downloads, isolated from the DeepSeek API client."""
+"""Direct HTTP downloads, isolated from the web tools client."""
 
 import asyncio
 import os

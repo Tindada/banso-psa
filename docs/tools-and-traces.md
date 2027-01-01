@@ -24,9 +24,13 @@ These [host functions](../src/banso_psa/core/plugins/code/external_modules.py) s
 
 `get()` uses `HTTP_PROXY` or `HTTPS_PROXY` according to the URL scheme at each hop. It connects directly if the corresponding variable is unset. It ignores `NO_PROXY` and `ALL_PROXY`. Local and private addresses are reachable when the host or proxy allows them.
 
-The [DeepSeek SDK](../src/banso_psa/core/plugins/code/sdk/deepseek.py) sends queries and URLs to DeepSeek. The CLI's model cost estimate excludes search and fetch charges.
-
 To run your own functions in Monty, run `uv sync --extra code` and pass a mapping of names to callables to [`MontyRuntime.open()`](../src/banso_psa/core/plugins/code/runtime.py). Keep the session open across all calls to `Agent.run()`.
+
+#### Web adapters
+
+`search()` and `fetch()` share a limit of eight concurrent requests. The CLI cost estimate excludes both tools.
+
+To add a provider, implement [SearchAdapter or FetchAdapter](../src/banso_psa/core/plugins/code/sdk/adapters/base.py) and [register it](../src/banso_psa/core/plugins/code/sdk/adapters/__init__.py).
 
 ### Browser
 

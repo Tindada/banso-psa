@@ -10,7 +10,7 @@ On the same [100 DeepSearchQA questions](#deepsearchqa), Banso PSA scored **93.5
 
 Use the web app, CLI or [Python API](#multi-turn-python-api). [Browser automation with Playwright](docs/cli.md) is still under development.
 
-Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Choose a model that supports tool calls. Web search and fetch require a DeepSeek key and are billed separately. If you use a `deepseek/` model at the default endpoint, you can reuse its key.
+Install Python 3.12+ and [uv](https://docs.astral.sh/uv/). Choose a model that supports tool calls. DeepSeek bills search and fetch separately.
 
 ### Web app
 
@@ -20,7 +20,7 @@ Run this command from the project root.
 uv run --extra web --extra search agent-web
 ```
 
-Your browser opens [http://127.0.0.1:8000](http://127.0.0.1:8000). Open **Settings** at the bottom of the sidebar, enter your model and keys, then click **Save** and start a new chat.
+At [http://127.0.0.1:8000](http://127.0.0.1:8000), open **Settings**, enter your model and keys, then click **Save**. Search and fetch share one DeepSeek key.
 
 ![Banso PSA home screen with a new chat asking about Lumen’s quarterly revenue.](docs/web-app.png)
 
@@ -30,7 +30,7 @@ Use `--no-open` to skip opening the browser, `--port 8080` to change the port, o
 
 ### CLI and evaluation
 
-Copy [`.env.example`](.env.example) to `.env`. Set `LLM_MODEL` and `LLM_API_KEY`, plus `LLM_API_BASE` for a custom endpoint. Set `DEEPSEEK_API_KEY` if search needs a separate key.
+Copy [`.env.example`](.env.example) to `.env` and set `LLM_MODEL` and `LLM_API_KEY`. For Search as Code, also set `SEARCH_API_KEY` and `FETCH_API_KEY`. Both tools default to DeepSeek in the example.
 
 See [CLI commands](docs/cli.md) for single tasks and interactive chat.
 
@@ -78,7 +78,7 @@ Use a fresh agent and trace for each independent conversation. See [Tools and tr
 - Keep the web app on `127.0.0.1` and protect `.env` and `data/settings/`.
 - The sandbox’s `get()` can reach local and private services. Restrict network access as needed.
 - Untrusted pages can mislead the agent. Use a low-privilege browser account.
-- Model providers receive prompts and tool results. DeepSeek receives search queries and `fetch()` URLs. Review `runs/` and `.playwright-mcp/` for sensitive data before sharing.
+- Model providers receive prompts and tool results. Search providers receive queries. Fetch providers receive URLs. Review `runs/` and `.playwright-mcp/` for sensitive data before sharing.
 
 ## References
 

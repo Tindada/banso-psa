@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from banso_psa.app import env
-from banso_psa.app.config import LLMConfig, SearchConfig
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 
 
 @patch.dict(os.environ, clear=True)
@@ -15,9 +15,15 @@ def test_env_precedence(tmp_path, monkeypatch):
     monkeypatch.setattr(env, "load_dotenv", lambda: load(path))
     monkeypatch.setenv("LLM_MODEL", " environment ")
     monkeypatch.setenv("LLM_REASONING_EFFORT", " low ")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", " search-key ")
+    monkeypatch.setenv("SEARCH_PROVIDER", " DeepSeek ")
+    monkeypatch.setenv("SEARCH_API_KEY", " search-key ")
+    monkeypatch.setenv("FETCH_PROVIDER", "deepseek")
+    monkeypatch.setenv("FETCH_API_KEY", "fetch-key")
+    monkeypatch.setenv("FETCH_API_BASE", "https://fetch.example/tools/")
     assert env.load_search_config() == SearchConfig(
-        LLMConfig("environment", "file-key", "https://proxy.example/v1", reasoning_effort="low"), "search-key"
+        LLMConfig("environment", "file-key", "https://proxy.example/v1", reasoning_effort="low"),
+        WebAPIConfig("deepseek", "search-key"),
+        WebAPIConfig("deepseek", "fetch-key", "https://fetch.example/tools"),
     )
 
 
@@ -33,21 +39,29 @@ def test_missing_model_and_optional_provider_key(monkeypatch):
     assert config.api_key is None and config.reasoning_effort is None
 
 
-def test_direct_deepseek_key_fallback_and_redaction():
-    llm = LLMConfig("deepseek/example", " model-key ", " ")
-    assert SearchConfig(llm).deepseek_api_key == "model-key"
-    config = SearchConfig(llm, "search-key")
-    assert config.deepseek_api_key == "search-key"
-    assert "model-key" not in repr(config)
-    assert "search-key" not in repr(config)
+@patch.dict(os.environ, clear=True)
+def test_independent_keys_and_redaction(monkeypatch):
+    monkeypatch.setattr(env, "load_dotenv", lambda: None)
+    monkeypatch.setenv("LLM_MODEL", "deepseek/test")
+    monkeypatch.setenv("LLM_API_KEY", "model-key")
+    for tool in ("SEARCH", "FETCH"):
+        monkeypatch.setenv(f"{tool}_PROVIDER", "deepseek")
+        with pytest.raises(ValueError, match=f"{tool}_API_KEY"):
+            env.load_search_config()
+        monkeypatch.setenv(f"{tool}_API_KEY", f"{tool.lower()}-key")
+    assert "-key" not in repr(env.load_search_config())
 
 
-@pytest.mark.parametrize("llm", [
-    LLMConfig("deepseek/example", "model-key", "https://proxy.example"),
-    LLMConfig("openai/example", "model-key"),
-    LLMConfig("deepseek/example"),
-])
-def test_search_requires_independent_key(llm, monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "ignored")
-    with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
-        SearchConfig(llm, " ")
+@pytest.mark.parametrize("base", ["file:///tmp", "https://user:pwd@example.org", "https://x/?key=secret"])
+def test_invalid_base(base):
+    with pytest.raises(ValueError, match="base"):
+        WebAPIConfig("deepseek", "key", base)
+
+
+def test_unknown_provider():
+    valid = WebAPIConfig("deepseek", "key")
+    unknown = WebAPIConfig("unknown", "key")
+    with pytest.raises(ValueError, match="search provider"):
+        SearchConfig(LLMConfig("fake"), unknown, valid)
+    with pytest.raises(ValueError, match="fetch provider"):
+        SearchConfig(LLMConfig("fake"), valid, unknown)

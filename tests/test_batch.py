@@ -4,9 +4,10 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.models import RunFinished, StepRecord, UsageStats
 from evaluation import batch
+
+from .fakes import fake_config
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def selection(tmp_path):
     }) + "\n" for i in (3, 18, 9)))
     (tmp_path / "source.json").write_text('{"answers_sha256": "abc"}')
     output = tmp_path / "run"
-    config = SearchConfig(LLMConfig("fake"), "search-key")
+    config = fake_config()
     return cases, output, config
 
 
@@ -172,7 +173,7 @@ def test_batch_main_translates_keyboard_interrupt(monkeypatch):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(batch, "batch", interrupted)
-    monkeypatch.setattr(batch, "load_search_config", lambda: SearchConfig(LLMConfig("fake"), "search-key"))
+    monkeypatch.setattr(batch, "load_search_config", lambda: fake_config())
     monkeypatch.setattr("sys.argv", ["batch", "--input", "cases", "--output", "out", "--concurrency", "2"])
     with pytest.raises(SystemExit) as exc:
         batch.main()

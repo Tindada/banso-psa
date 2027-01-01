@@ -1,13 +1,13 @@
-"""DeepSeek web tools."""
+"""Shared web tool validation, concurrency and retry policy."""
 
 import asyncio
 import random
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+
+from .adapters.base import FetchAdapter, SearchAdapter, SearchResult
 
 MAX_RETRIES = 3
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
@@ -28,49 +28,27 @@ def _retry_delay(attempt: int, retry_after: str | None) -> float:
     return 2**attempt + random.random()
 
 
-class SearchResult(BaseModel):
-    title: str
-    url: str
-    snippet: str
-    summary: str
-    content: str
-    site_name: str | None
-    site_icon: str | None
-    date: str | None
-    authority: int = Field(ge=-1, le=4)
-    rerank_score: float = Field(ge=0, le=3)
-
-
-class SearchResponse(BaseModel):
-    results: list[SearchResult]
-
-
-class DeepSeekSDK:
-    def __init__(self, api_key: str):
-        self._key = api_key
+class WebSDK:
+    def __init__(self, search: SearchAdapter, fetch: FetchAdapter):
+        self._search = search
+        self._fetch = fetch
         self._slots = asyncio.Semaphore(8)
 
-    async def __aenter__(self) -> "DeepSeekSDK":
-        self._client = httpx.AsyncClient()
+    async def __aenter__(self) -> "WebSDK":
+        self._client = httpx.AsyncClient(timeout=20)
         return self
 
     async def __aexit__(self, *args) -> None:
         await self._client.aclose()
 
-    async def _post(self, tool: str, **payload) -> dict:
+    async def _send(self, tool: str, request: httpx.Request) -> httpx.Response:
         for attempt in range(MAX_RETRIES + 1):
             retry_after = None
             try:
                 async with self._slots:
-                    response = await self._client.post(
-                        f"https://api.deepseek.com/v1/tools/{tool}",
-                        headers={"Authorization": f"Bearer {self._key}"},
-                        json=payload,
-                        timeout=20,
-                    )
+                    response = await self._client.send(request)
                 response.raise_for_status()
-                data = response.json()
-                break
+                return response
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
                 if status not in RETRYABLE_STATUS or attempt == MAX_RETRIES:
@@ -81,24 +59,20 @@ class DeepSeekSDK:
                     raise RuntimeError(f"{tool} request failed or timed out") from None
             except httpx.RequestError:
                 raise RuntimeError(f"{tool} request failed or timed out") from None
-            except ValueError:
-                raise RuntimeError(f"{tool} returned invalid JSON") from None
             await asyncio.sleep(_retry_delay(attempt, retry_after))
-        if not isinstance(data, dict):
-            raise RuntimeError(f"Invalid {tool} response")
-        return data
+        raise AssertionError("Retry loop exhausted")
 
-    async def search(self, query: str, count: int = 10) -> list[dict[str, Any]]:
+    async def search(self, query: str, count: int = 10) -> list[SearchResult]:
         if not isinstance(query, str) or not query.strip() or len(query) > 10000:
             raise ValueError("query must contain 1–10000 characters and not be blank")
         if type(count) is not int or not 1 <= count <= 50:
             raise ValueError("count must be an integer from 1 to 50")
-        data = await self._post("search", query=query, count=count, need_content=False)
+        request = self._search.build_search(query, count)
+        response = await self._send("search", request)
         try:
-            response = SearchResponse.model_validate(data, strict=True)
-        except ValidationError:
+            return self._search.parse_search(response)
+        except ValueError:
             raise RuntimeError("Invalid search results") from None
-        return [result.model_dump() for result in response.results]
 
     async def fetch(self, url: str) -> str:
         if not isinstance(url, str) or len(url) > 8192:
@@ -106,8 +80,9 @@ class DeepSeekSDK:
         parsed = httpx.URL(url)
         if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
             raise ValueError("Expected an HTTP(S) URL without credentials")
-        data = await self._post("fetch", url=url)
-        content = data.get("content")
-        if not isinstance(content, str):
-            raise RuntimeError("Invalid fetch content")
-        return content
+        request = self._fetch.build_fetch(url)
+        response = await self._send("fetch", request)
+        try:
+            return self._fetch.parse_fetch(response)
+        except ValueError:
+            raise RuntimeError("Invalid fetch content") from None

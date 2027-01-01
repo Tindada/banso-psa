@@ -1,6 +1,6 @@
 # CLI commands
 
-Follow the [setup instructions](../README.md#quick-start). Browser tasks also require Chrome and Node.js with `npx`. Only search tasks need a search key.
+Follow the [setup instructions](../README.md#quick-start). Browser tasks also require Chrome and Node.js with `npx`. Only Search as Code needs the search and fetch keys.
 
 ## Single tasks
 

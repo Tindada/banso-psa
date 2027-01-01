@@ -2,8 +2,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from banso_psa.app.config import LLMConfig, SearchConfig, WebAPIConfig
 from banso_psa.core.llm.client import LLMClient
 from banso_psa.core.models import LLMResponse, ToolCall, ToolResult
+
+
+def fake_config() -> SearchConfig:
+    return SearchConfig(
+        LLMConfig("fake", "model-key"),
+        WebAPIConfig("deepseek", "search-key"),
+        WebAPIConfig("deepseek", "fetch-key"),
+    )
 
 
 class FakeProvider:

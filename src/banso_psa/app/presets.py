@@ -37,16 +37,19 @@ async def open_search_agent(
     from banso_psa.core.plugins.code.prompts import SEARCH_PROMPT
     from banso_psa.core.plugins.code.provider import CodeToolProvider
     from banso_psa.core.plugins.code.runtime import MontyRuntime
-    from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
+    from banso_psa.core.plugins.code.sdk.adapters import FETCH_ADAPTERS, SEARCH_ADAPTERS
     from banso_psa.core.plugins.code.sdk.excel import ExcelSDK
     from banso_psa.core.plugins.code.sdk.http import HttpSDK
     from banso_psa.core.plugins.code.sdk.pdf import PDFSDK
+    from banso_psa.core.plugins.code.sdk.web import WebSDK
 
     llm = _build_llm(config.llm)
-    async with DeepSeekSDK(config.deepseek_api_key) as deepseek, HttpSDK() as http:
+    search = SEARCH_ADAPTERS[config.search.provider](api_key=config.search.api_key, api_base=config.search.api_base)
+    fetch = FETCH_ADAPTERS[config.fetch.provider](api_key=config.fetch.api_key, api_base=config.fetch.api_base)
+    async with WebSDK(search, fetch) as web, HttpSDK() as http:
         functions = {
-            "search": deepseek.search,
-            "fetch": deepseek.fetch,
+            "search": web.search,
+            "fetch": web.fetch,
             "get": http.get,
             "read_excel": ExcelSDK().read_excel,
             "read_pdf": PDFSDK().read_pdf,

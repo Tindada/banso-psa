@@ -115,6 +115,9 @@ async def test_config_applies_on_agent_open(closed_agents, monkeypatch):
     fake_search = sessions.open_search_agent
 
     def record_open(config):
+        assert config.search == config.fetch
+        assert config.search.provider == "deepseek" and config.search.api_base is None
+        assert config.search.api_key == "first-key"
         opened.append(config.llm.model)
         return fake_search(config)
 

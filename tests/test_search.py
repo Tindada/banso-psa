@@ -11,14 +11,14 @@ pytest.importorskip("pydantic_monty")
 
 from banso_psa.app import presets
 from banso_psa.app.cli import search
-from banso_psa.app.config import LLMConfig, SearchConfig
 from banso_psa.core.models import LLMResponse, ToolCall, UserMessage
 from banso_psa.core.plugins.code.runtime import MontyRuntime
-from banso_psa.core.plugins.code.sdk import deepseek
-from banso_psa.core.plugins.code.sdk.deepseek import DeepSeekSDK
+from banso_psa.core.plugins.code.sdk import web
+from banso_psa.core.plugins.code.sdk.adapters.deepseek import DeepSeekAdapter
+from banso_psa.core.plugins.code.sdk.web import WebSDK
 from banso_psa.core.trace import TraceSession
 
-from .fakes import FakeLLM
+from .fakes import FakeLLM, fake_config
 
 HIT = {
     "title": "Article", "url": "https://example.org/",
@@ -33,8 +33,9 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
     seen = []
 
     async def send(self, request, **kwargs):
-        assert request.headers["authorization"] == "Bearer search-key"
-        assert request.method == "POST" and request.url.host == "api.deepseek.com"
+        tool = "fetch" if seen else "search"
+        assert request.headers["authorization"] == f"Bearer {tool}-key"
+        assert request.method == "POST" and request.url.host == f"{tool}.example"
         seen.append((request.url.path, json.loads(request.content)))
         data = {"results": [HIT]} if len(seen) == 1 else {"content": "# Article"}
         return httpx.Response(200, json=data, request=request)
@@ -47,7 +48,10 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
     ])
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LLM_MODEL", "fake")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "search-key")
+    for tool in ("SEARCH", "FETCH"):
+        monkeypatch.setenv(f"{tool}_PROVIDER", "deepseek")
+        monkeypatch.setenv(f"{tool}_API_KEY", f"{tool.lower()}-key")
+        monkeypatch.setenv(f"{tool}_API_BASE", f"https://{tool.lower()}.example/v1/tools/")
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
     assert await search._run_cli(SimpleNamespace(task="task", max_steps=2)) == 0
@@ -59,17 +63,17 @@ async def test_search_cli_uses_only_injected_sdk(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("invalid", [
-    {"url": "https://example.org/"},
     {**HIT, "authority": "3"},
     {**HIT, "authority": 5},
     {**HIT, "rerank_score": -0.1},
+    {key: value for key, value in HIT.items() if key != "site_icon"},
 ])
 async def test_search_rejects_malformed_hits(invalid, monkeypatch):
     async def send(self, request, **kwargs):
         return httpx.Response(200, json={"results": [HIT, invalid]}, request=request)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    async with DeepSeekSDK("secret") as sdk:
+    async with WebSDK(DeepSeekAdapter("secret"), DeepSeekAdapter("secret")) as sdk:
         with pytest.raises(RuntimeError, match="^Invalid search results$"):
             await sdk.search("topic")
 
@@ -84,7 +88,7 @@ async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
         return httpx.Response(200, json={"results": []}, request=request)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    async with DeepSeekSDK("secret") as sdk:
+    async with WebSDK(DeepSeekAdapter("secret"), DeepSeekAdapter("secret")) as sdk:
         async with MontyRuntime.open({"search": sdk.search, "fetch": sdk.fetch}) as runtime:
             for code, expected in [
                 ('await search("topic", need_content=True)', "unexpected keyword argument"),
@@ -103,8 +107,8 @@ async def test_search_rejects_invalid_arguments_and_handles_errors(monkeypatch):
 @pytest.fixture
 def retry_sleep(monkeypatch):
     sleep = AsyncMock()
-    monkeypatch.setattr(deepseek, "asyncio", SimpleNamespace(Semaphore=asyncio.Semaphore, sleep=sleep))
-    monkeypatch.setattr(deepseek, "random", SimpleNamespace(random=lambda: 0.25))
+    monkeypatch.setattr(web, "asyncio", SimpleNamespace(Semaphore=asyncio.Semaphore, sleep=sleep))
+    monkeypatch.setattr(web, "random", SimpleNamespace(random=lambda: 0.25))
     return sleep
 
 
@@ -119,7 +123,7 @@ async def test_fetch_retries_http_status_with_retry_after(status, monkeypatch, r
         return httpx.Response(200, json={"content": "ok"}, request=request)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    async with DeepSeekSDK("secret") as sdk:
+    async with WebSDK(DeepSeekAdapter("secret"), DeepSeekAdapter("secret")) as sdk:
         assert await sdk.fetch(HIT["url"]) == "ok"
     assert requests == [{"url": HIT["url"]}] * 2
     retry_sleep.assert_awaited_once_with(7)
@@ -143,7 +147,7 @@ async def test_search_retry_limit_and_errors(failures, delays, message, monkeypa
         raise failure("secret")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    async with DeepSeekSDK("secret") as sdk:
+    async with WebSDK(DeepSeekAdapter("secret"), DeepSeekAdapter("secret")) as sdk:
         with pytest.raises(RuntimeError) as exc:
             await sdk.search("topic")
     assert str(exc.value) == message
@@ -154,10 +158,10 @@ async def test_search_retry_limit_and_errors(failures, delays, message, monkeypa
 def test_retry_after_http_date(monkeypatch):
     clock = Mock()
     clock.now.return_value = datetime(1994, 11, 6, 8, 49, tzinfo=UTC)
-    monkeypatch.setattr(deepseek, "datetime", clock)
-    assert deepseek._retry_delay(0, "Sun, 06 Nov 1994 08:49:37 GMT") == 37
-    assert deepseek._retry_delay(0, "Sun, 06 Nov 1994 08:48:37 GMT") == 0
-    assert deepseek._retry_delay(0, "0") == 0
+    monkeypatch.setattr(web, "datetime", clock)
+    assert web._retry_delay(0, "Sun, 06 Nov 1994 08:49:37 GMT") == 37
+    assert web._retry_delay(0, "Sun, 06 Nov 1994 08:48:37 GMT") == 0
+    assert web._retry_delay(0, "0") == 0
 
 
 async def test_backoff_releases_slot_and_propagates_cancellation(monkeypatch, retry_sleep):
@@ -176,7 +180,7 @@ async def test_backoff_releases_slot_and_propagates_cancellation(monkeypatch, re
 
     retry_sleep.side_effect = sleep
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    async with DeepSeekSDK("secret") as sdk:
+    async with WebSDK(DeepSeekAdapter("secret"), DeepSeekAdapter("secret")) as sdk:
         sdk._slots = asyncio.Semaphore(1)
         task = asyncio.create_task(sdk.fetch(HIT["url"]))
         try:
@@ -198,7 +202,7 @@ async def test_search_session_shares_variables_across_turns(tmp_path, monkeypatc
         LLMResponse(content="42"),
     ])
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
-    async with presets.open_search_agent(SearchConfig(LLMConfig("fake"), "search-key")) as agent:
+    async with presets.open_search_agent(fake_config()) as agent:
         session = TraceSession.create(tmp_path)
         assert (await agent.run("store", session)).status == "completed"
         assert (await agent.run("increment", session)).final_answer == "42"
@@ -210,7 +214,7 @@ async def test_search_records_one_reset_notice_per_resume(tmp_path, monkeypatch)
     monkeypatch.setattr(presets, "LLMClient", lambda **kwargs: llm)
     session = TraceSession.create(tmp_path)
     for tasks in [("one", "two"), ("three", "four"), ("five",)]:
-        async with presets.open_search_agent(SearchConfig(LLMConfig("fake"), "search-key")) as agent:
+        async with presets.open_search_agent(fake_config()) as agent:
             for task in tasks:
                 await agent.run(task, session)
         session = TraceSession.load(session.session_dir)

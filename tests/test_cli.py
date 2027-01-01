@@ -65,9 +65,9 @@ def test_chat_shares_session_and_continues_after_step_limit(mode, ending, tmp_pa
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("banso_psa.app.env.load_dotenv", lambda: None)
     if mode == "search":
-        monkeypatch.setenv("DEEPSEEK_API_KEY", "search-key")
-    else:
-        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+        for tool in ("SEARCH", "FETCH"):
+            monkeypatch.setenv(f"{tool}_PROVIDER", "deepseek")
+            monkeypatch.setenv(f"{tool}_API_KEY", "key")
     monkeypatch.setattr(chat, f"open_{mode}_agent", open_agent)
     monkeypatch.setenv("LLM_MODEL", "fake")
     args = ["agent-chat", "--max-steps", "1"]
